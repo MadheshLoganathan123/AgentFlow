@@ -1,4 +1,3 @@
-from services.api.main import app, create_app
-
-__all__ = ["app", "create_app"]
+# services.api is a package; app/create_app are imported directly from services.api.main
+# to avoid circular imports when orchestrator → api.services → api (package init) → main → routers → orchestrator.
 
