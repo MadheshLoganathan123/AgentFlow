@@ -10,13 +10,24 @@ import {
   Download,
   Eye,
   Lock,
-  Layers,
   Sparkles,
-  ExternalLink,
+  Mail,
+  BookOpen,
+  GraduationCap,
+  Play,
+  Copy,
+  Check,
 } from "lucide-react";
+import {
+  packagesApi,
+  PreparedPackageResponse,
+  researchApi,
+} from "@/lib/api";
+import { SourceCitationCards } from "@/components/SourceCitationCards";
 
-interface ApplicationPackage {
+interface ApplicationPackageCard {
   id: string;
+  workflowId?: string;
   jobTitle: string;
   company: string;
   destinationDomain: string;
@@ -26,9 +37,10 @@ interface ApplicationPackage {
   tailoredResumeVersion: string;
   coverLetterSnippet: string;
   status: "ready_for_review" | "user_confirmed" | "submitted";
+  prepared?: PreparedPackageResponse;
 }
 
-const SAMPLE_PACKAGES: ApplicationPackage[] = [
+const SAMPLE_PACKAGES: ApplicationPackageCard[] = [
   {
     id: "pkg_01",
     jobTitle: "Senior Backend Engineer (Python / Distributed Systems)",
@@ -57,14 +69,118 @@ const SAMPLE_PACKAGES: ApplicationPackage[] = [
   },
 ];
 
-export const ApplicationPackagesView: React.FC = () => {
-  const [packages, setPackages] = useState<ApplicationPackage[]>(SAMPLE_PACKAGES);
-  const [previewPackage, setPreviewPackage] = useState<ApplicationPackage | null>(null);
+type WorkspaceTab = "resume" | "cover" | "email" | "research" | "interview";
 
-  const confirmPackage = (id: string) => {
+export const ApplicationPackagesView: React.FC = () => {
+  const [packages, setPackages] = useState<ApplicationPackageCard[]>(SAMPLE_PACKAGES);
+  const [previewPackage, setPreviewPackage] = useState<ApplicationPackageCard | null>(null);
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("resume");
+  const [isPreparing, setIsPreparing] = useState(false);
+  const [prepareError, setPrepareError] = useState<string | null>(null);
+  const [copiedEmail, setCopiedEmail] = useState(false);
+
+  const handleRunLiveWorkflow = async () => {
+    setIsPreparing(true);
+    setPrepareError(null);
+    try {
+      const prepared = await packagesApi.preparePackage({
+        user_id: "usr_demo_01",
+        save_to_db: false,
+        candidate_profile: {
+          user_id: "usr_demo_01",
+          full_name: "Alex Rivera",
+          email: "alex.rivera@example.com",
+          primary_location: "San Francisco, CA",
+          total_years_experience: 6,
+          work_authorization: "US Citizen",
+          skills: [
+            { name: "Python", category: "technical", verification_state: "verified_fact" },
+            { name: "FastAPI", category: "technical", verification_state: "verified_fact" },
+            { name: "PostgreSQL", category: "technical", verification_state: "verified_fact" },
+          ],
+          experience: [
+            {
+              company: "DataFlow Corp",
+              title: "Senior Backend Engineer",
+              location: "San Francisco, CA",
+              start_date: "2021-01",
+              end_date: "Present",
+              is_current: true,
+              highlights: [
+                "Built asynchronous Python and FastAPI ingestion services backed by PostgreSQL.",
+              ],
+              skills_used: ["Python", "FastAPI", "PostgreSQL"],
+              evidence: {
+                source_type: "resume_text",
+                source_identifier: "resume_page_1",
+                raw_snippet: "Senior Backend Engineer at DataFlow Corp",
+              },
+            },
+          ],
+        },
+        job_listing: {
+          id: "job_cloudscale_live",
+          source_name: "lever",
+          source_url: "https://jobs.lever.co/cloudscale/senior-backend",
+          destination_url: "https://jobs.lever.co/cloudscale/senior-backend",
+          title: "Senior Backend Engineer",
+          organization: "CloudScale Data Technologies",
+          location: "San Francisco, CA",
+          work_mode: "hybrid",
+          seniority: "senior",
+          skills_required: ["Python", "FastAPI", "PostgreSQL", "Kafka"],
+          skills_preferred: ["Kubernetes"],
+          description_text:
+            "CloudScale Data Technologies is hiring a Senior Backend Engineer to build Python/FastAPI and PostgreSQL ingestion pipelines.",
+          content_hash: "live_demo_hash_01",
+        },
+      });
+
+      const coverParagraphs = prepared.cover_letter?.paragraphs || [];
+      const firstPara =
+        coverParagraphs.length > 0
+          ? coverParagraphs.map((p: any) => p.text).join(" ")
+          : "Grounded cover letter generated.";
+
+      const newCard: ApplicationPackageCard = {
+        id: prepared.package_id || prepared.workflow_id,
+        workflowId: prepared.workflow_id,
+        jobTitle: "Senior Backend Engineer (Live LangGraph Run)",
+        company: "CloudScale Data Technologies",
+        destinationDomain: "jobs.lever.co/cloudscale",
+        readinessScore: prepared.policy_review?.passed ? 100 : 85,
+        blockers: [],
+        warnings: prepared.tailored_resume?.unsupported_claim_warnings || [],
+        tailoredResumeVersion: `Workflow ${prepared.workflow_id} (${prepared.current_stage})`,
+        coverLetterSnippet: firstPara,
+        status: prepared.is_user_approved ? "user_confirmed" : "ready_for_review",
+        prepared,
+      };
+      setPackages((prev) => [newCard, ...prev]);
+      setPreviewPackage(newCard);
+      setWorkspaceTab("resume");
+    } catch (err: any) {
+      setPrepareError(err?.message || "Failed to execute LangGraph preparation workflow.");
+    } finally {
+      setIsPreparing(false);
+    }
+  };
+
+  const confirmPackage = async (pkg: ApplicationPackageCard) => {
+    if (pkg.prepared?.package_id) {
+      try {
+        await packagesApi.approvePackage(pkg.prepared.package_id, {
+          user_id: pkg.prepared.user_id,
+          workflow_id: pkg.workflowId,
+          approved: true,
+        });
+      } catch {
+        // Fallback to local state update in demo mode
+      }
+    }
     setPackages((prev) =>
-      prev.map((pkg) =>
-        pkg.id === id ? { ...pkg, status: "user_confirmed" } : pkg
+      prev.map((item) =>
+        item.id === pkg.id ? { ...item, status: "user_confirmed" } : item
       )
     );
   };
@@ -82,16 +198,33 @@ export const ApplicationPackagesView: React.FC = () => {
               Application Readiness & Tailored Document Packages
             </h3>
             <p className="text-xs text-content-secondary">
-              Grounded tailored resumes and cover letters. Submission is non-bypassable and requires per-job user confirmation.
+              LangGraph-orchestrated resume diffs, cover letters, outreach drafts, cited research, and non-bypassable human approval gates.
             </p>
           </div>
         </div>
 
-        <div className="flex items-center space-x-2 text-xs font-semibold px-3 py-1 rounded-full bg-accent-emerald/10 text-accent-emerald border border-accent-emerald/25">
-          <ShieldCheck className="w-3.5 h-3.5" />
-          <span>Zero Mass Automation</span>
+        <div className="flex items-center space-x-2">
+          <button
+            onClick={handleRunLiveWorkflow}
+            disabled={isPreparing}
+            className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-accent-primary hover:bg-accent-primary/90 text-white text-xs font-semibold transition disabled:opacity-50"
+          >
+            <Play className="w-3.5 h-3.5" />
+            <span>{isPreparing ? "Running Workflow..." : "Prepare Package (LangGraph)"}</span>
+          </button>
+
+          <div className="flex items-center space-x-1.5 text-xs font-semibold px-3 py-1.5 rounded-full bg-accent-emerald/10 text-accent-emerald border border-accent-emerald/25">
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>Human Gate Active</span>
+          </div>
         </div>
       </div>
+
+      {prepareError && (
+        <div className="p-3 rounded-lg bg-accent-rose/10 border border-accent-rose/25 text-xs text-accent-rose">
+          {prepareError}
+        </div>
+      )}
 
       {/* Package Cards */}
       <div className="space-y-4">
@@ -105,13 +238,17 @@ export const ApplicationPackagesView: React.FC = () => {
                 <span className="text-[10px] uppercase font-bold text-content-muted">Target Role</span>
                 <h4 className="text-base font-bold text-content-primary">{pkg.jobTitle}</h4>
                 <p className="text-xs text-content-secondary mt-0.5">
-                  {pkg.company} • Destination: <span className="font-mono text-accent-secondary">{pkg.destinationDomain}</span>
+                  {pkg.company} • Destination:{" "}
+                  <span className="font-mono text-accent-secondary">{pkg.destinationDomain}</span>
                 </p>
               </div>
 
               <div className="flex items-center space-x-2">
                 <span className="text-xs font-mono px-2.5 py-1 rounded-lg bg-app-cardSecondary border border-border-subtle text-content-primary">
-                  Readiness: <strong className={pkg.readinessScore === 100 ? "text-accent-emerald" : "text-accent-amber"}>{pkg.readinessScore}%</strong>
+                  Readiness:{" "}
+                  <strong className={pkg.readinessScore === 100 ? "text-accent-emerald" : "text-accent-amber"}>
+                    {pkg.readinessScore}%
+                  </strong>
                 </span>
                 {pkg.status === "user_confirmed" ? (
                   <span className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-accent-emerald/10 text-accent-emerald border border-accent-emerald/20 flex items-center space-x-1">
@@ -135,7 +272,9 @@ export const ApplicationPackagesView: React.FC = () => {
                   Tailored Resume Version
                 </p>
                 <p className="text-content-secondary font-mono text-[11px]">{pkg.tailoredResumeVersion}</p>
-                <p className="text-content-muted text-[11px]">Strictly derived from verified candidate profile evidence.</p>
+                <p className="text-content-muted text-[11px]">
+                  Strictly derived from verified candidate profile evidence.
+                </p>
               </div>
 
               <div className="p-3 bg-app-cardSecondary rounded-lg border border-border-subtle space-y-1">
@@ -164,15 +303,16 @@ export const ApplicationPackagesView: React.FC = () => {
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
               <div className="flex items-center space-x-2">
                 <button
-                  onClick={() => setPreviewPackage(pkg)}
+                  onClick={() => {
+                    setPreviewPackage(pkg);
+                    setWorkspaceTab("resume");
+                  }}
                   className="px-3 py-1.5 rounded-lg bg-app-cardSecondary hover:bg-app-panel text-content-primary text-xs font-medium border border-border-subtle flex items-center space-x-1.5 transition"
                 >
                   <Eye className="w-3.5 h-3.5" />
-                  <span>Preview Payload</span>
+                  <span>Open Interactive Workspace</span>
                 </button>
-                <button
-                  className="px-3 py-1.5 rounded-lg bg-app-cardSecondary hover:bg-app-panel text-content-secondary hover:text-content-primary text-xs font-medium border border-border-subtle flex items-center space-x-1.5 transition"
-                >
+                <button className="px-3 py-1.5 rounded-lg bg-app-cardSecondary hover:bg-app-panel text-content-secondary hover:text-content-primary text-xs font-medium border border-border-subtle flex items-center space-x-1.5 transition">
                   <Download className="w-3.5 h-3.5" />
                   <span>Export Package (.zip)</span>
                 </button>
@@ -180,7 +320,7 @@ export const ApplicationPackagesView: React.FC = () => {
 
               {pkg.status !== "user_confirmed" ? (
                 <button
-                  onClick={() => confirmPackage(pkg.id)}
+                  onClick={() => confirmPackage(pkg)}
                   disabled={pkg.blockers.length > 0}
                   className="px-4 py-2 rounded-lg bg-accent-emerald hover:bg-emerald-600 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold flex items-center space-x-1.5 shadow-dark-sm transition"
                 >
@@ -199,45 +339,223 @@ export const ApplicationPackagesView: React.FC = () => {
         ))}
       </div>
 
-      {/* Modal Preview */}
+      {/* Multi-Tab Interactive Package Workspace Modal */}
       {previewPackage && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-app-card border border-border-default rounded-2xl max-w-2xl w-full p-6 space-y-4 shadow-dark-lg text-xs">
-            <div className="flex justify-between items-center border-b border-border-subtle pb-3">
-              <h4 className="font-bold text-sm text-content-primary">
-                Application Package Preview: {previewPackage.jobTitle}
-              </h4>
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-app-card border border-border-default rounded-2xl max-w-4xl w-full max-h-[88vh] flex flex-col shadow-dark-lg text-xs">
+            {/* Modal Header */}
+            <div className="flex justify-between items-center border-b border-border-subtle px-6 py-4">
+              <div>
+                <h4 className="font-bold text-sm text-content-primary">
+                  Package Workspace: {previewPackage.jobTitle}
+                </h4>
+                <p className="text-[11px] text-content-muted">
+                  {previewPackage.company} • https://{previewPackage.destinationDomain}
+                </p>
+              </div>
               <button
                 onClick={() => setPreviewPackage(null)}
-                className="text-content-muted hover:text-content-primary p-1 rounded-lg hover:bg-app-panel"
+                className="text-content-muted hover:text-content-primary p-1.5 rounded-lg hover:bg-app-panel"
               >
                 ✕
               </button>
             </div>
 
-            <div className="space-y-3">
-              <div>
-                <span className="text-[10px] uppercase font-bold text-content-muted">Destination Endpoint</span>
-                <p className="font-mono text-accent-secondary mt-0.5">https://{previewPackage.destinationDomain}</p>
-              </div>
-              <div>
-                <span className="text-[10px] uppercase font-bold text-content-muted">Cover Letter Content</span>
-                <p className="p-3 bg-app-cardSecondary rounded-lg border border-border-subtle mt-1 text-content-secondary leading-relaxed">
-                  {previewPackage.coverLetterSnippet}
-                </p>
-              </div>
-              <div className="p-3 bg-accent-primary/10 border border-accent-primary/20 rounded-lg text-content-secondary">
-                <span className="font-bold text-accent-secondary">Safety Assurance: </span>
-                AgentFlow never submits automatically without manual confirmation and never solves CAPTCHAs or bypasses anti-bot systems.
-              </div>
+            {/* Workspace Sub-Navigation */}
+            <div className="flex flex-wrap gap-1.5 px-6 py-3 border-b border-border-subtle bg-app-cardSecondary/40">
+              {(
+                [
+                  { key: "resume", label: "Resume Diffs", icon: <FileText className="w-3.5 h-3.5" /> },
+                  { key: "cover", label: "Cover Letter & Q&A", icon: <Sparkles className="w-3.5 h-3.5" /> },
+                  { key: "email", label: "Email Drafts", icon: <Mail className="w-3.5 h-3.5" /> },
+                  { key: "research", label: "Research Cards", icon: <BookOpen className="w-3.5 h-3.5" /> },
+                  { key: "interview", label: "Interview Prep", icon: <GraduationCap className="w-3.5 h-3.5" /> },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.key}
+                  onClick={() => setWorkspaceTab(tab.key)}
+                  className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg font-medium transition ${
+                    workspaceTab === tab.key
+                      ? "bg-accent-primary text-white"
+                      : "bg-app-bg text-content-secondary hover:text-content-primary border border-border-subtle"
+                  }`}
+                >
+                  {tab.icon}
+                  <span>{tab.label}</span>
+                </button>
+              ))}
             </div>
 
-            <div className="flex justify-end pt-2">
+            {/* Workspace Content */}
+            <div className="p-6 overflow-y-auto space-y-4 flex-1">
+              {workspaceTab === "resume" && (
+                <div className="space-y-3">
+                  <p className="font-semibold text-content-primary">
+                    Tailored Resume & Visible Change Analysis
+                  </p>
+                  {previewPackage.prepared?.tailored_resume?.diff_analysis ? (
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap gap-1.5">
+                        {(previewPackage.prepared.tailored_resume.diff_analysis.emphasized_skills || []).map(
+                          (skill: string) => (
+                            <span
+                              key={skill}
+                              className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[11px]"
+                            >
+                              + {skill}
+                            </span>
+                          )
+                        )}
+                      </div>
+                      {(previewPackage.prepared.tailored_resume.diff_analysis.section_diffs || []).map(
+                        (diff: any, i: number) => (
+                          <div
+                            key={i}
+                            className="p-3 rounded-lg bg-app-bg border border-border-subtle space-y-1"
+                          >
+                            <div className="flex justify-between text-[11px] font-semibold">
+                              <span className="text-accent-secondary">{diff.section_name}</span>
+                              <span className="uppercase text-content-muted">{diff.change_type}</span>
+                            </div>
+                            <p className="text-content-secondary">{diff.rationale}</p>
+                          </div>
+                        )
+                      )}
+                    </div>
+                  ) : (
+                    <p className="p-3 bg-app-cardSecondary rounded-lg border border-border-subtle text-content-secondary">
+                      {previewPackage.tailoredResumeVersion} — Run &ldquo;Prepare Package (LangGraph)&rdquo; to inspect live section diffs.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {workspaceTab === "cover" && (
+                <div className="space-y-3">
+                  <p className="font-semibold text-content-primary">Grounded Cover Letter</p>
+                  <p className="p-3.5 bg-app-cardSecondary rounded-lg border border-border-subtle text-content-secondary leading-relaxed">
+                    {previewPackage.coverLetterSnippet}
+                  </p>
+                  {previewPackage.prepared?.question_answers?.answers && (
+                    <div className="space-y-2 pt-2">
+                      <p className="font-semibold text-content-primary">Application Questions</p>
+                      {previewPackage.prepared.question_answers.answers.map((ans: any, i: number) => (
+                        <div
+                          key={i}
+                          className="p-3 rounded-lg bg-app-bg border border-border-subtle space-y-1"
+                        >
+                          <p className="font-medium text-content-primary">{ans.question}</p>
+                          <p className="text-content-secondary">{ans.answer}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {workspaceTab === "email" && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <p className="font-semibold text-content-primary">
+                      Outreach Email Draft (Never Auto-Sent)
+                    </p>
+                    <span className="px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20 text-[10px] font-semibold">
+                      Draft Only — Copy & Review Before Sending
+                    </span>
+                  </div>
+                  {previewPackage.prepared?.email_drafts?.[0] ? (
+                    <div className="p-4 rounded-lg bg-app-bg border border-border-subtle space-y-2">
+                      <div className="flex justify-between items-center">
+                        <span className="font-semibold text-content-primary">
+                          Subject: {previewPackage.prepared.email_drafts[0].subject}
+                        </span>
+                        <button
+                          onClick={() => {
+                            navigator.clipboard?.writeText(
+                              `${previewPackage.prepared?.email_drafts[0].subject}\n\n${previewPackage.prepared?.email_drafts[0].body}`
+                            );
+                            setCopiedEmail(true);
+                            setTimeout(() => setCopiedEmail(false), 1500);
+                          }}
+                          className="flex items-center space-x-1 px-2.5 py-1 rounded bg-app-cardSecondary hover:bg-app-panel border border-border-subtle"
+                        >
+                          {copiedEmail ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                          <span>{copiedEmail ? "Copied" : "Copy"}</span>
+                        </button>
+                      </div>
+                      <pre className="whitespace-pre-wrap font-sans text-content-secondary leading-relaxed">
+                        {previewPackage.prepared.email_drafts[0].body}
+                      </pre>
+                    </div>
+                  ) : (
+                    <p className="text-content-muted">
+                      Run &ldquo;Prepare Package (LangGraph)&rdquo; to generate personalized recruiter outreach drafts.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {workspaceTab === "research" && (
+                <div>
+                  {previewPackage.prepared?.interview_plan?.sources ? (
+                    <SourceCitationCards
+                      sources={previewPackage.prepared.interview_plan.sources}
+                      companyName={previewPackage.company}
+                      onReportSource={async (sourceId, reason) => {
+                        await researchApi.reportSource(sourceId, reason);
+                      }}
+                      onDeleteSource={async (sourceId) => {
+                        await researchApi.deleteSource(sourceId);
+                      }}
+                    />
+                  ) : (
+                    <p className="text-content-muted">
+                      Run &ldquo;Prepare Package (LangGraph)&rdquo; to populate allowlisted source citation cards.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {workspaceTab === "interview" && (
+                <div className="space-y-3">
+                  <p className="font-semibold text-content-primary">
+                    Role-Tailored Interview Questions
+                  </p>
+                  {previewPackage.prepared?.interview_plan?.questions ? (
+                    <div className="space-y-2">
+                      {previewPackage.prepared.interview_plan.questions.map((q: any) => (
+                        <div
+                          key={q.id}
+                          className="p-3 rounded-lg bg-app-bg border border-border-subtle space-y-1"
+                        >
+                          <div className="flex justify-between text-[10px] uppercase font-semibold text-accent-secondary">
+                            <span>{q.category}</span>
+                            <span>{q.recommended_framing}</span>
+                          </div>
+                          <p className="text-content-primary">{q.question}</p>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-content-muted">
+                      Open the Interview Prep tab in the main navigation or run &ldquo;Prepare Package (LangGraph)&rdquo; to view questions.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="flex justify-between items-center border-t border-border-subtle px-6 py-4 bg-app-cardSecondary/30">
+              <span className="text-[11px] text-content-muted">
+                Safety Assurance: AgentFlow never submits automatically or solves CAPTCHAs.
+              </span>
               <button
                 onClick={() => setPreviewPackage(null)}
                 className="px-4 py-2 bg-app-cardSecondary hover:bg-app-panel text-content-primary rounded-lg font-medium border border-border-subtle"
               >
-                Close Preview
+                Close Workspace
               </button>
             </div>
           </div>
@@ -246,4 +564,3 @@ export const ApplicationPackagesView: React.FC = () => {
     </div>
   );
 };
-

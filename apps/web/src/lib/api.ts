@@ -570,3 +570,213 @@ export const researchApi = {
       body: JSON.stringify({ url }),
     }),
 };
+
+// ─── Interview Preparation & Mock Interview API ─────────────────────────────
+
+export interface InterviewQuestion {
+  id: string;
+  category: "behavioral" | "system_design" | "technical" | "company_specific" | string;
+  question: string;
+  recommended_framing: "STAR" | "CAR" | "technical_breakdown" | string;
+  rubric_points: string[];
+}
+
+export interface QuestionSet {
+  id?: string;
+  role_title: string;
+  seniority: string;
+  estimated_time_minutes: number;
+  questions: InterviewQuestion[];
+  evaluation_rubric_summary: string;
+}
+
+export interface RubricDimensionScore {
+  dimension: "Clarity" | "Relevance" | "Depth" | "Evidence" | string;
+  score: number;
+  rationale: string;
+}
+
+export interface PracticeFeedback {
+  id?: string;
+  plan_id?: string | null;
+  question_id: string;
+  answer_text: string;
+  dimension_scores: RubricDimensionScore[];
+  strengths: string[];
+  gaps: string[];
+  rubric_score: number;
+  coaching_tips: string[];
+  next_actions: string[];
+  disclaimer: string;
+}
+
+export interface InterviewPlan {
+  id?: string;
+  user_id?: string | null;
+  job_id?: string | null;
+  role_title: string;
+  company_name: string;
+  seniority: string;
+  company_research_summary: string;
+  focus_areas: string[];
+  study_timeline: string[];
+  sources: ResearchSource[];
+  question_sets: QuestionSet[];
+  questions: InterviewQuestion[];
+  feedback_history: PracticeFeedback[];
+}
+
+export interface MockInterviewSessionItem {
+  id: string;
+  plan_id: string;
+  user_id: string;
+  question_text: string;
+  category: string;
+  recommended_framing: string;
+  rubric_points: string[];
+  user_answer?: string | null;
+  rubric_score?: number | null;
+  feedback?: PracticeFeedback | null;
+}
+
+export const interviewsApi = {
+  generatePlan: (body: {
+    user_id: string;
+    company_name: string;
+    role_title: string;
+    seniority?: string;
+    job_id?: string;
+    skills_required?: string[];
+    save_to_db?: boolean;
+  }) =>
+    request<InterviewPlan>("/api/v1/interviews/plan", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  listPlans: (userId: string, jobId?: string) => {
+    const qs = new URLSearchParams({ user_id: userId });
+    if (jobId) qs.set("job_id", jobId);
+    return request<InterviewPlan[]>(`/api/v1/interviews/plans?${qs.toString()}`);
+  },
+
+  getPlan: (planId: string, userId: string) =>
+    request<InterviewPlan>(`/api/v1/interviews/plans/${planId}?user_id=${userId}`),
+
+  deletePlan: (planId: string, userId: string) =>
+    request<{ message: string; id: string }>(
+      `/api/v1/interviews/plans/${planId}?user_id=${userId}`,
+      { method: "DELETE" }
+    ),
+
+  evaluateMockAnswer: (body: {
+    user_id: string;
+    plan_id?: string;
+    question_id: string;
+    question_text: string;
+    category?: string;
+    recommended_framing?: string;
+    rubric_points?: string[];
+    answer_text: string;
+    save_to_db?: boolean;
+  }) =>
+    request<PracticeFeedback>("/api/v1/interviews/mock/evaluate", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  listMockHistory: (userId: string, planId?: string) => {
+    const qs = new URLSearchParams({ user_id: userId });
+    if (planId) qs.set("plan_id", planId);
+    return request<MockInterviewSessionItem[]>(
+      `/api/v1/interviews/mock/history?${qs.toString()}`
+    );
+  },
+};
+
+// ─── Application Package Workflow API (Week 3 Phase 6) ──────────────────────
+
+export interface PreparedPackageResponse {
+  workflow_id: string;
+  package_id?: string | null;
+  user_id: string;
+  job_id: string;
+  is_paused: boolean;
+  current_stage: string;
+  pause_reason?: string | null;
+  tailored_resume?: any;
+  cover_letter?: any;
+  question_answers?: any;
+  email_drafts: any[];
+  interview_plan?: InterviewPlan | null;
+  policy_review?: any;
+  is_user_approved: boolean;
+  audit_trail: Array<{ stage: string; message: string; [k: string]: any }>;
+  errors: string[];
+}
+
+export interface PackageSummaryItem {
+  id: string;
+  user_id: string;
+  job_id: string;
+  tailored_resume: any;
+  cover_letter?: any;
+  form_answers: Record<string, string>;
+  unsupported_claim_warnings: string[];
+  is_user_approved: boolean;
+  approved_at?: string | null;
+}
+
+export const packagesApi = {
+  preparePackage: (body: {
+    user_id: string;
+    job_id?: string;
+    candidate_profile?: any;
+    job_listing?: any;
+    save_to_db?: boolean;
+  }) =>
+    request<PreparedPackageResponse>("/api/v1/packages/prepare", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  listPackages: (userId: string) =>
+    request<PackageSummaryItem[]>(`/api/v1/packages?user_id=${userId}`),
+
+  getPackage: (packageId: string, userId: string) =>
+    request<PackageSummaryItem>(`/api/v1/packages/${packageId}?user_id=${userId}`),
+
+  updatePackage: (
+    packageId: string,
+    body: {
+      user_id: string;
+      tailored_resume?: any;
+      cover_letter?: any;
+      form_answers?: Record<string, string>;
+    }
+  ) =>
+    request<PackageSummaryItem>(`/api/v1/packages/${packageId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+
+  approvePackage: (
+    packageId: string,
+    body: {
+      user_id: string;
+      workflow_id?: string | null;
+      approved?: boolean;
+      user_feedback?: string;
+    }
+  ) =>
+    request<PackageSummaryItem>(`/api/v1/packages/${packageId}/approve`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  deletePackage: (packageId: string, userId: string) =>
+    request<{ message: string; id: string }>(
+      `/api/v1/packages/${packageId}?user_id=${userId}`,
+      { method: "DELETE" }
+    ),
+};

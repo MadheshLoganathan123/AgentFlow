@@ -1,3 +1,4 @@
+from services.orchestrator.application_prep_workflow import ApplicationPreparationWorkflow
 from services.orchestrator.checkpointer import (
     BaseCheckpointer,
     MemoryCheckpointer,
@@ -14,5 +15,6 @@ __all__ = [
     "default_checkpointer",
     "ProfileOnboardingWorkflow",
     "JobDiscoveryAndMatchingWorkflow",
+    "ApplicationPreparationWorkflow",
 ]
 

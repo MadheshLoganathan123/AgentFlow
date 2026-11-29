@@ -74,18 +74,23 @@
 
 ---
 
-### [ ] Phase 5: Interview Preparation Plan & Text-Based Mock Interview Engine
+### [x] Phase 5: Interview Preparation Plan & Text-Based Mock Interview Engine (COMPLETED)
 - **Goal**: Produce role- and seniority-tailored interview preparation guides and interactive mock interviews with scoring rubrics.
 - **Scope**:
-  - `InterviewPlan` generator covering technical, behavioral (STAR method), and domain-specific rounds.
-  - Interactive mock interview question evaluator with transparent scoring rubric (1–5 scale across Clarity, Relevance, Depth, Evidence).
-  - Feedback generator highlighting candidate strengths, identified gaps, and actionable suggestions (without false hiring guarantees).
+  - `InterviewCoachService` (Agent Role 8) integrating `WebResearchTool` (Phase 4) for grounded, cited company intelligence.
+  - `InterviewPlan` generator producing seniority-calibrated `QuestionSet`s across `technical`, `system_design`, `behavioral` (STAR/CAR), and `company_specific` rounds, plus `focus_areas` and `study_timeline`.
+  - Transparent 1–5 scoring rubric evaluator (`evaluate_mock_answer`) across **Clarity**, **Relevance**, **Depth**, and **Evidence**, returning `PracticeFeedback` with strengths, gaps, coaching tips, next actions, and explicit non-guarantee disclaimer.
+  - `InterviewRepository` persisting `InterviewPlanModel` and `MockInterviewModel` with strict `user_id` multi-tenant isolation.
+  - REST API under `/api/v1/interviews`: `POST /plan`, `GET /plans`, `GET /plans/{id}`, `DELETE /plans/{id}`, `POST /mock/evaluate`, `GET /mock/history`.
+  - `InterviewPrepView.tsx` frontend workspace integrated into `Navbar.tsx` & `page.tsx`, including `SourceCitationCards` from Phase 4.
+  - Unit & integration test suite (`tests/unit/test_interview_coach.py`) — 4/4 tests passed (seniority calibration, strong vs weak rubric scoring, repository CRUD + cross-tenant isolation, end-to-end REST API).
 
 ---
 
-### [ ] Phase 6: Application Package LangGraph Workflow & Web Dashboard Workspace
+### [x] Phase 6: Application Package LangGraph Workflow & Web Dashboard Workspace (COMPLETED)
 - **Goal**: End-to-end orchestration uniting shortlisted roles into full application packages with human approval gate and dashboard view.
 - **Scope**:
-  - LangGraph `ApplicationPreparationWorkflow` with durable checkpoints and `interrupt_before=["awaiting_package_approval"]`.
-  - REST endpoints under `/api/v1/packages` for generating, reviewing, editing, and approving packages.
-  - Integration with `apps/web/src/components/ApplicationPackagesView.tsx`: interactive workspace for resume diffs, cover letter review, email templates, research cards, and mock interview practice.
+  - LangGraph `ApplicationPreparationWorkflow` (`services/orchestrator/application_prep_workflow.py`) with durable checkpoints and `interrupt_before=["awaiting_package_approval"]`, orchestrating `tailor_documents` -> `draft_outreach_and_research` -> `policy_quality_review` -> `awaiting_package_approval` -> `package_approved`.
+  - REST endpoints under `/api/v1/packages` (`POST /prepare`, `GET ""`, `GET /{id}`, `PATCH /{id}`, `POST /{id}/approve`, `GET /workflow/{workflow_id}`, `DELETE /{id}`) with strict `user_id` isolation and automatic approval reset on edits.
+  - Upgraded `apps/web/src/components/ApplicationPackagesView.tsx` & `packagesApi` in `apps/web/src/lib/api.ts`: live LangGraph trigger, interactive multi-tab workspace (Resume Diffs, Cover Letter & Q&A, Draft-Only Emails, `SourceCitationCards`, Interview Questions), and explicit human authorization gate.
+  - Unit & integration test suite (`tests/unit/test_application_prep_workflow.py`) — 3/3 tests passed.

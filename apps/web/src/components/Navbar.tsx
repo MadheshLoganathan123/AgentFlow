@@ -7,12 +7,13 @@ import {
   Briefcase,
   FileText,
   Activity,
+  GraduationCap,
   Menu,
   X,
   Layers,
 } from "lucide-react";
 
-export type TabKey = "onboarding" | "matches" | "packages" | "audit";
+export type TabKey = "onboarding" | "matches" | "packages" | "interview" | "audit";
 
 interface NavbarProps {
   activeTab: TabKey;
@@ -26,6 +27,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, onTabChange }) => {
     { key: "onboarding", label: "Profile & Onboarding", icon: <UserCircle className="w-4 h-4" /> },
     { key: "matches", label: "Job Matches", icon: <Briefcase className="w-4 h-4" /> },
     { key: "packages", label: "Application Packages", icon: <FileText className="w-4 h-4" /> },
+    { key: "interview", label: "Interview Prep", icon: <GraduationCap className="w-4 h-4" /> },
     { key: "audit", label: "Audit & Runs", icon: <Activity className="w-4 h-4" /> },
   ];
 

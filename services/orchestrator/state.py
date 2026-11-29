@@ -44,4 +44,16 @@ class AgentFlowWorkflowState(TypedDict, total=False):
     shortlisted_job_ids: List[str]
     dismissed_job_ids: List[str]
     shortlist_approved: bool
+    # ── Phase 6: Application Package Preparation ─────────────────────────────
+    target_job: Optional[Dict[str, Any]]
+    tailored_resume: Optional[Dict[str, Any]]
+    cover_letter: Optional[Dict[str, Any]]
+    question_answers: Optional[Dict[str, Any]]
+    email_drafts: List[Dict[str, Any]]
+    research_summary: Optional[Dict[str, Any]]
+    interview_plan: Optional[Dict[str, Any]]
+    policy_review: Optional[Dict[str, Any]]
+    package_id: Optional[str]
+    package_approved: bool
+    package_feedback: Optional[str]
 

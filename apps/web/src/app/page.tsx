@@ -7,6 +7,7 @@ import { ResumeUploader } from "@/components/ResumeUploader";
 import { ProfileReviewCard } from "@/components/ProfileReviewCard";
 import { JobMatchesView } from "@/components/JobMatchesView";
 import { ApplicationPackagesView } from "@/components/ApplicationPackagesView";
+import { InterviewPrepView } from "@/components/InterviewPrepView";
 import { AuditRunsView } from "@/components/AuditRunsView";
 import { FileSearch, Sparkles } from "lucide-react";
 
@@ -73,7 +74,10 @@ export default function Home() {
         {/* Tab 3: Application Packages & Readiness */}
         {activeTab === "packages" && <ApplicationPackagesView />}
 
-        {/* Tab 4: Audit & Runs Telemetry */}
+        {/* Tab 4: Interview Prep & Mock Coaching */}
+        {activeTab === "interview" && <InterviewPrepView />}
+
+        {/* Tab 5: Audit & Runs Telemetry */}
         {activeTab === "audit" && <AuditRunsView />}
       </main>
     </div>

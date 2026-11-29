@@ -2,6 +2,7 @@ from services.api.services.cover_letter_service import CoverLetterAndQuestionSer
 from services.api.services.email_writer import EmailWriterService
 from services.api.services.extractor import ResumeExtractorService
 from services.api.services.huggingface_client import HuggingFaceClient
+from services.api.services.interview_coach import InterviewCoachService
 from services.api.services.job_adapters import (
     BaseJobSourceAdapter,
     GreenhouseJobSourceAdapter,
@@ -30,6 +31,7 @@ __all__ = [
     "EmailWriterService",
     "PolicyReviewerService",
     "WebResearchTool",
+    "InterviewCoachService",
     "BaseJobSourceAdapter",
     "MockJobSourceAdapter",
     "GreenhouseJobSourceAdapter",

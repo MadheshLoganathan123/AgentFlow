@@ -105,13 +105,27 @@ class QuestionSet(VersionedBaseModel):
     evaluation_rubric_summary: str = "Evaluated on clarity, impact metrics, technical correctness, and structure"
 
 
+class RubricDimensionScore(BaseModel):
+    dimension: str = Field(..., description="'Clarity', 'Relevance', 'Depth', or 'Evidence'")
+    score: int = Field(..., ge=1, le=5, description="Score on a 1-5 scale")
+    rationale: str
+
+
 class PracticeFeedback(VersionedBaseModel):
+    id: Optional[str] = None
+    plan_id: Optional[str] = None
     question_id: str
     answer_text: str
+    dimension_scores: List[RubricDimensionScore] = Field(default_factory=list)
     strengths: List[str] = Field(default_factory=list)
     gaps: List[str] = Field(default_factory=list)
     rubric_score: float = Field(..., ge=0.0, le=100.0)
     coaching_tips: List[str] = Field(default_factory=list)
+    next_actions: List[str] = Field(default_factory=list)
+    disclaimer: str = (
+        "Practice feedback is for preparation only and does not guarantee "
+        "interview or hiring outcomes."
+    )
 
 
 class InterviewPlan(VersionedBaseModel):
@@ -119,12 +133,51 @@ class InterviewPlan(VersionedBaseModel):
     Role and company-specific interview preparation curriculum with source citations.
     """
     id: Optional[str] = None
+    user_id: Optional[str] = None
+    job_id: Optional[str] = None
     role_title: str
     company_name: str
     seniority: str
     company_research_summary: str
+    focus_areas: List[str] = Field(default_factory=list)
+    study_timeline: List[str] = Field(default_factory=list)
     citations: List[SourceCitation] = Field(default_factory=list)
     sources: List[ResearchSource] = Field(default_factory=list)
     question_sets: List[QuestionSet] = Field(default_factory=list)
     questions: List[InterviewQuestion] = Field(default_factory=list)
     feedback_history: List[PracticeFeedback] = Field(default_factory=list)
+
+
+class GenerateInterviewPlanRequest(BaseModel):
+    user_id: str
+    company_name: str = Field(..., min_length=1)
+    role_title: str = Field(..., min_length=1)
+    seniority: str = Field(default="senior")
+    job_id: Optional[str] = None
+    skills_required: List[str] = Field(default_factory=list)
+    save_to_db: bool = True
+
+
+class SubmitMockAnswerRequest(BaseModel):
+    user_id: str
+    plan_id: Optional[str] = None
+    question_id: str
+    question_text: str = Field(..., min_length=1)
+    category: str = Field(default="behavioral")
+    recommended_framing: str = Field(default="STAR")
+    rubric_points: List[str] = Field(default_factory=list)
+    answer_text: str = Field(..., min_length=1)
+    save_to_db: bool = True
+
+
+class MockInterviewSessionItem(VersionedBaseModel):
+    id: str
+    plan_id: str
+    user_id: str
+    question_text: str
+    category: str
+    recommended_framing: str
+    rubric_points: List[str] = Field(default_factory=list)
+    user_answer: Optional[str] = None
+    rubric_score: Optional[float] = None
+    feedback: Optional[PracticeFeedback] = None
