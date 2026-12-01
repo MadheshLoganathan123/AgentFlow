@@ -780,3 +780,107 @@ export const packagesApi = {
       { method: "DELETE" }
     ),
 };
+
+// ─── Assisted Application & Readiness API (Week 4 Phase 1+) ─────────────────
+
+export interface AdapterDescriptor {
+  adapter_name: string;
+  adapter_type: "assisted_demo" | "external_handoff";
+  supported_domains: string[];
+  supports_auto_fill: boolean;
+  requires_explicit_confirmation: boolean;
+  never_bypass_captcha: boolean;
+  description: string;
+}
+
+export interface ReadinessBlocker {
+  field_or_rule: string;
+  message: string;
+  severity: "blocker" | "warning";
+}
+
+export interface ApplicationReadiness {
+  is_ready_for_submission: boolean;
+  destination_domain: string;
+  blockers: ReadinessBlocker[];
+  warnings: string[];
+  confirmation_summary: string;
+  required_user_actions: string[];
+}
+
+export interface ApplicationFieldMapping {
+  field_name: string;
+  label: string;
+  value?: string | null;
+  source: string;
+  required: boolean;
+  is_missing: boolean;
+}
+
+export interface ApplicationAttachment {
+  attachment_type: string;
+  filename: string;
+  content_format: string;
+  size_bytes: number;
+  is_verified: boolean;
+}
+
+export interface ApplicationPreview {
+  job_id: string;
+  job_title: string;
+  organization: string;
+  package_id?: string | null;
+  destination_domain: string;
+  destination_url: string;
+  adapter_name: string;
+  support_status: "supported" | "handoff_required" | "blocked";
+  is_supported_adapter: boolean;
+  idempotency_key: string;
+  fields: ApplicationFieldMapping[];
+  answers: Record<string, string>;
+  attachments: ApplicationAttachment[];
+  warnings: string[];
+  blockers: ReadinessBlocker[];
+  readiness: ApplicationReadiness;
+  confirmation_prompt: string;
+  handoff_instructions?: string | null;
+}
+
+export const applicationsApi = {
+  listAdapters: () => request<AdapterDescriptor[]>("/api/v1/applications/adapters"),
+
+  checkReadiness: (body: {
+    user_id: string;
+    job_id?: string;
+    package_id?: string;
+    candidate_profile?: Record<string, any>;
+    job_listing?: Record<string, any>;
+    tailored_resume?: Record<string, any>;
+    cover_letter?: Record<string, any>;
+    form_answers?: Record<string, string>;
+    is_package_approved?: boolean;
+    runtime_flags?: Record<string, any>;
+  }) =>
+    request<ApplicationReadiness>("/api/v1/applications/readiness-check", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  previewApplication: (body: {
+    user_id: string;
+    job_id?: string;
+    package_id?: string;
+    candidate_profile?: Record<string, any>;
+    job_listing?: Record<string, any>;
+    tailored_resume?: Record<string, any>;
+    cover_letter?: Record<string, any>;
+    form_answers?: Record<string, string>;
+    is_package_approved?: boolean;
+    preferred_adapter?: string;
+    runtime_flags?: Record<string, any>;
+  }) =>
+    request<ApplicationPreview>("/api/v1/applications/preview", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+};

@@ -138,7 +138,7 @@ async def prepare_application_package(
     job = request.job_listing
     if job is None and request.job_id:
         job_repo = JobRepository(session)
-        job_model = await job_repo.get_job(request.job_id)
+        job_model = await job_repo.get_by_id(request.job_id)
         if not job_model:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -146,7 +146,7 @@ async def prepare_application_package(
             )
         job = JobListing(
             id=job_model.id,
-            source_id=job_model.source_id or "db",
+            source_name=job_model.source_name or "db",
             source_url=job_model.source_url,
             destination_url=job_model.destination_url,
             title=job_model.title,

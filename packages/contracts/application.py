@@ -186,3 +186,70 @@ class ApplicationResult(VersionedBaseModel):
     handoff_url: Optional[str] = None
     handoff_instructions: Optional[str] = None
 
+
+class AdapterSupportStatus(str, Enum):
+    SUPPORTED = "supported"
+    HANDOFF_REQUIRED = "handoff_required"
+    BLOCKED = "blocked"
+
+
+class AdapterDescriptor(BaseModel):
+    """
+    Metadata describing an available application submission or handoff adapter.
+    """
+    adapter_name: str
+    adapter_type: str = Field(..., description="'assisted_demo' or 'external_handoff'")
+    supported_domains: List[str] = Field(default_factory=list)
+    supports_auto_fill: bool = False
+    requires_explicit_confirmation: bool = True
+    never_bypass_captcha: bool = True
+    description: str = ""
+
+
+class ApplicationFieldMapping(BaseModel):
+    """
+    Single form field mapped from verified candidate/package data for preview before submission.
+    """
+    field_name: str
+    label: str
+    value: Optional[str] = None
+    source: str = Field(default="profile", description="'profile', 'package', or 'user_input'")
+    required: bool = True
+    is_missing: bool = False
+
+
+class ApplicationAttachment(BaseModel):
+    """
+    Attachment descriptor included in the pre-submission preview payload.
+    """
+    attachment_type: str = Field(..., description="'resume' or 'cover_letter'")
+    filename: str
+    content_format: str = Field(default="markdown", description="'pdf', 'docx', or 'markdown'")
+    size_bytes: int = 0
+    is_verified: bool = True
+
+
+class ApplicationPreview(VersionedBaseModel):
+    """
+    Complete pre-submission preview showing destination, mapped fields, answers,
+    attachments, readiness blockers/warnings, and deterministic idempotency key.
+    """
+    job_id: str
+    job_title: str
+    organization: str
+    package_id: Optional[str] = None
+    destination_domain: str
+    destination_url: str
+    adapter_name: str
+    support_status: AdapterSupportStatus
+    is_supported_adapter: bool
+    idempotency_key: str
+    fields: List[ApplicationFieldMapping] = Field(default_factory=list)
+    answers: Dict[str, str] = Field(default_factory=dict)
+    attachments: List[ApplicationAttachment] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)
+    blockers: List[ReadinessBlocker] = Field(default_factory=list)
+    readiness: ApplicationReadiness
+    confirmation_prompt: str
+    handoff_instructions: Optional[str] = None
+

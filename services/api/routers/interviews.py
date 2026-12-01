@@ -105,7 +105,7 @@ async def generate_interview_plan(
         skills_required = list(request.skills_required)
         if request.job_id and not skills_required:
             job_repo = JobRepository(session)
-            job = await job_repo.get_job(request.job_id)
+            job = await job_repo.get_by_id(request.job_id)
             if job and job.skills_required:
                 skills_required = list(job.skills_required)
 

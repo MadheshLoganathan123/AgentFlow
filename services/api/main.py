@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from services.api.config import settings
 from services.api.routers import (
+    applications,
     discovery,
     documents,
     emails,
@@ -46,6 +47,7 @@ def create_app() -> FastAPI:
     app.include_router(research.router)
     app.include_router(interviews.router)
     app.include_router(packages.router)
+    app.include_router(applications.router)
 
     @app.get("/", tags=["Root"])
     async def root():
