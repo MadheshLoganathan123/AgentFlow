@@ -846,6 +846,76 @@ export interface ApplicationPreview {
   handoff_instructions?: string | null;
 }
 
+export type ApplicationLifecycleStatus =
+  | "draft"
+  | "ready_for_review"
+  | "user_confirmed"
+  | "submitted"
+  | "handoff_required"
+  | "failed"
+  | "withdrawn";
+
+export interface ApplicationRecord {
+  id: string;
+  user_id: string;
+  job_id: string;
+  package_id?: string | null;
+  status: ApplicationLifecycleStatus;
+  destination_domain: string;
+  destination_url: string;
+  idempotency_key: string;
+  user_confirmed_at?: string | null;
+  submitted_at?: string | null;
+  submitted_payload: Record<string, any>;
+  failure_reason?: string | null;
+  handoff_url?: string | null;
+  handoff_instructions?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface ApplicationEventRecord {
+  id: string;
+  application_id: string;
+  event_type: string;
+  from_status?: string | null;
+  to_status?: string | null;
+  details: Record<string, any>;
+  created_at?: string | null;
+}
+
+export interface PrepareApplicationResponse {
+  application: ApplicationRecord;
+  created: boolean;
+  preview: ApplicationPreview;
+}
+
+export interface ApplicationResult {
+  id?: string | null;
+  application_id: string;
+  status: ApplicationLifecycleStatus;
+  destination: string;
+  idempotency_key: string;
+  submitted_fields: Record<string, any>;
+  submitted_artifacts: string[];
+  timestamp: string;
+  failure_reason?: string | null;
+  handoff_url?: string | null;
+  handoff_instructions?: string | null;
+}
+
+export interface ApplicationSubmissionResponse {
+  application: ApplicationRecord;
+  result: ApplicationResult;
+  duplicate_prevented: boolean;
+}
+
+export interface RetryApplicationResponse {
+  application: ApplicationRecord;
+  preview: ApplicationPreview;
+  message: string;
+}
+
 export const applicationsApi = {
   listAdapters: () => request<AdapterDescriptor[]>("/api/v1/applications/adapters"),
 
@@ -880,6 +950,98 @@ export const applicationsApi = {
     runtime_flags?: Record<string, any>;
   }) =>
     request<ApplicationPreview>("/api/v1/applications/preview", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  prepare: (body: {
+    user_id: string;
+    job_id?: string;
+    package_id?: string;
+    candidate_profile?: Record<string, any>;
+    job_listing?: Record<string, any>;
+    tailored_resume?: Record<string, any>;
+    cover_letter?: Record<string, any>;
+    form_answers?: Record<string, string>;
+    is_package_approved?: boolean;
+    preferred_adapter?: string;
+    runtime_flags?: Record<string, any>;
+    allow_duplicate_for_job?: boolean;
+  }) =>
+    request<PrepareApplicationResponse>("/api/v1/applications/prepare", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  list: (userId: string, status?: ApplicationLifecycleStatus, jobId?: string) => {
+    const qs = new URLSearchParams({ user_id: userId });
+    if (status) qs.set("status", status);
+    if (jobId) qs.set("job_id", jobId);
+    return request<ApplicationRecord[]>(`/api/v1/applications?${qs.toString()}`);
+  },
+
+  get: (applicationId: string, userId: string) =>
+    request<ApplicationRecord>(
+      `/api/v1/applications/${applicationId}?user_id=${encodeURIComponent(userId)}`
+    ),
+
+  getEvents: (applicationId: string, userId: string) =>
+    request<ApplicationEventRecord[]>(
+      `/api/v1/applications/${applicationId}/events?user_id=${encodeURIComponent(userId)}`
+    ),
+
+  confirm: (
+    applicationId: string,
+    body: {
+      user_id: string;
+      confirmed_job_id: string;
+      confirmed_destination_domain: string;
+      confirmation_note?: string;
+      submitted_payload?: Record<string, any>;
+    }
+  ) =>
+    request<ApplicationRecord>(`/api/v1/applications/${applicationId}/confirm`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  submit: (
+    applicationId: string,
+    body: {
+      user_id: string;
+      idempotency_key: string;
+      preferred_adapter?: string;
+      runtime_flags?: Record<string, any>;
+    }
+  ) =>
+    request<ApplicationSubmissionResponse>(`/api/v1/applications/${applicationId}/submit`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  retry: (
+    applicationId: string,
+    body: {
+      user_id: string;
+      reason?: string;
+      form_answers?: Record<string, string>;
+      is_package_approved?: boolean;
+      runtime_flags?: Record<string, any>;
+    }
+  ) =>
+    request<RetryApplicationResponse>(`/api/v1/applications/${applicationId}/retry`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  withdraw: (
+    applicationId: string,
+    body: {
+      user_id: string;
+      reason?: string;
+    }
+  ) =>
+    request<ApplicationRecord>(`/api/v1/applications/${applicationId}/withdraw`, {
       method: "POST",
       body: JSON.stringify(body),
     }),

@@ -35,7 +35,7 @@
 
 ---
 
-### [ ] Phase 3: Confirmation, Assisted Submit, Handoff & Safe Retry API Layer
+### [x] Phase 3: Confirmation, Assisted Submit, Handoff & Safe Retry API Layer (COMPLETED)
 - **Goal**: Expose typed REST endpoints for the preview -> explicit per-job confirmation -> assisted submit / external handoff -> audit history -> withdraw flow, with safe-only retry semantics.
 - **Scope**:
   - REST endpoints under `/api/v1/applications`: `POST /prepare`, `POST /{id}/confirm`, `POST /{id}/submit`, `POST /{id}/retry`, `POST /{id}/withdraw`, `GET /`, `GET /{id}`, `GET /{id}/events`.

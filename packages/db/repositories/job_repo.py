@@ -40,6 +40,7 @@ class JobRepository:
         duplicate_of_id: Optional[str] = None,
         alternate_sources: Optional[List[dict]] = None,
         posted_at: Optional[datetime] = None,
+        job_id: Optional[str] = None,
     ) -> JobListingModel:
         """
         Idempotently insert or update a job listing using content_hash.
@@ -65,6 +66,7 @@ class JobRepository:
             return existing
 
         job = JobListingModel(
+            **({"id": job_id} if job_id else {}),
             title=title,
             organization=organization,
             location=location,
