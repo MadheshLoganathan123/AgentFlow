@@ -24,7 +24,7 @@
 
 ---
 
-### [ ] Phase 2: Application Persistence, Idempotency Key & Lifecycle State Machine
+### [x] Phase 2: Application Persistence, Idempotency Key & Lifecycle State Machine (COMPLETED)
 - **Goal**: Implement authoritative DB persistence and atomic state transitions for `ApplicationModel` and `ApplicationEventModel` with duplicate-submission prevention.
 - **Scope**:
   - `ApplicationRepository` in `packages/db/repositories/application_repo.py` strictly scoped to `user_id`.

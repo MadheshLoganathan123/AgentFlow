@@ -13,7 +13,8 @@ from packages.contracts.application import (
 )
 from packages.contracts.job import JobListing
 from packages.contracts.profile import CandidateProfile
-from packages.db.models import ApplicationModel, PreferenceModel
+from packages.db.models import PreferenceModel
+from packages.db.repositories.application_repo import ApplicationRepository
 from packages.db.repositories.job_repo import JobRepository
 from packages.db.repositories.package_repo import ApplicationPackageRepository
 from packages.db.repositories.profile_repo import ProfileRepository
@@ -155,13 +156,9 @@ async def _resolve_candidate_and_job(
         if isinstance(row, list):
             excluded_orgs.extend(str(item) for item in row)
 
-    # Fetch existing submitted/confirmed applications scoped to user_id to prevent duplicates
-    app_stmt = select(ApplicationModel.job_id).where(
-        ApplicationModel.user_id == request.user_id,
-        ApplicationModel.status.in_(["submitted", "user_confirmed"]),
-    )
-    app_res = await session.execute(app_stmt)
-    existing_submitted_job_ids = list(app_res.scalars().all())
+    # Fetch existing submitted/confirmed applications scoped to user_id via ApplicationRepository
+    app_repo = ApplicationRepository(session)
+    existing_submitted_job_ids = await app_repo.get_submitted_or_confirmed_job_ids(request.user_id)
 
     context = {
         "package_id": package_id,

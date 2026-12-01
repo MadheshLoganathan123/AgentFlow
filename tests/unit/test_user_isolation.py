@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from packages.db.base import Base
 from packages.db.repositories import (
     ApplicationPackageRepository,
+    ApplicationRepository,
     CheckpointRepository,
     EmailDraftRepository,
     JobRepository,
@@ -309,6 +310,71 @@ async def test_cross_account_email_draft_isolation(async_test_session: AsyncSess
 
     bob_delete = await email_repo.delete_draft(user_id=user_bob.id, draft_id=draft.id)
     assert bob_delete is False, "Bob deleted Alice's draft!"
+
+
+@pytest.mark.asyncio
+async def test_cross_account_application_and_events_isolation(async_test_session: AsyncSession):
+    """Verify User B cannot read, mutate, confirm, or inspect User A's applications or events."""
+    user_repo = UserRepository(async_test_session)
+    job_repo = JobRepository(async_test_session)
+    app_repo = ApplicationRepository(async_test_session)
+
+    user_alice = await user_repo.create(email="alice_app@example.com", full_name="Alice App")
+    user_bob = await user_repo.create(email="bob_app@example.com", full_name="Bob App")
+
+    job = await job_repo.upsert_job(
+        title="Staff Backend Engineer",
+        organization="VectorDB Inc",
+        location="Remote",
+        source_name="lever",
+        source_url="https://jobs.lever.co/vectordb/staff",
+        destination_url="https://jobs.lever.co/vectordb/staff",
+        content_hash="hash_vectordb_staff_iso",
+        description_text="Scale vector storage engines.",
+    )
+
+    alice_app, _ = await app_repo.create_or_get_application(
+        user_id=user_alice.id,
+        job_id=job.id,
+        destination_domain="jobs.lever.co",
+        destination_url=job.destination_url,
+        idempotency_key="idem_alice_secret_key",
+        initial_status="ready_for_review",
+    )
+
+    # 1. Bob cannot fetch Alice's application by ID or idempotency key or listing
+    assert await app_repo.get_by_id(user_id=user_bob.id, application_id=alice_app.id) is None
+    assert await app_repo.get_by_idempotency_key(
+        user_id=user_bob.id, idempotency_key="idem_alice_secret_key"
+    ) is None
+    assert await app_repo.list_for_user(user_id=user_bob.id) == []
+
+    # 2. Bob cannot view Alice's audit timeline events
+    assert await app_repo.get_events(user_id=user_bob.id, application_id=alice_app.id) == []
+
+    # 3. Bob cannot confirm or withdraw Alice's application
+    assert await app_repo.confirm_application(
+        user_id=user_bob.id,
+        application_id=alice_app.id,
+        expected_destination_domain="jobs.lever.co",
+    ) is None
+    assert await app_repo.withdraw_application(user_id=user_bob.id, application_id=alice_app.id) is None
+
+    # 4. Bob colliding on Alice's idempotency_key raises PermissionError rather than leaking Alice's row
+    with pytest.raises(PermissionError):
+        await app_repo.create_or_get_application(
+            user_id=user_bob.id,
+            job_id=job.id,
+            destination_domain="jobs.lever.co",
+            destination_url=job.destination_url,
+            idempotency_key="idem_alice_secret_key",
+        )
+
+    # Verify Alice's application remains untouched
+    alice_check = await app_repo.get_by_id(user_id=user_alice.id, application_id=alice_app.id)
+    assert alice_check is not None
+    assert alice_check.status == "ready_for_review"
+
 
 
 

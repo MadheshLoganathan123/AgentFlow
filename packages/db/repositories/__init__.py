@@ -1,3 +1,9 @@
+from packages.db.repositories.application_repo import (
+    ALLOWED_APPLICATION_TRANSITIONS,
+    ApplicationRepository,
+    DuplicateApplicationError,
+    InvalidLifecycleTransitionError,
+)
 from packages.db.repositories.audit_repo import AuditEventRepository
 from packages.db.repositories.checkpoint_repo import CheckpointRepository
 from packages.db.repositories.email_repo import EmailDraftRepository
@@ -15,6 +21,10 @@ __all__ = [
     "AuditEventRepository",
     "JobRepository",
     "ApplicationPackageRepository",
+    "ApplicationRepository",
+    "DuplicateApplicationError",
+    "InvalidLifecycleTransitionError",
+    "ALLOWED_APPLICATION_TRANSITIONS",
     "EmailDraftRepository",
     "InterviewRepository",
     "ResearchSourceRepository",
