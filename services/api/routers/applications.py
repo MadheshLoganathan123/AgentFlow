@@ -24,12 +24,17 @@ from packages.db.repositories.application_repo import (
     InvalidLifecycleTransitionError,
 )
 from packages.db.repositories.audit_repo import AuditEventRepository
+from packages.db.repositories.checkpoint_repo import CheckpointRepository
 from packages.db.repositories.job_repo import JobRepository
 from packages.db.repositories.package_repo import ApplicationPackageRepository
 from packages.db.repositories.profile_repo import ProfileRepository
 from packages.db.session import get_async_session
 from services.api.services.application_adapters import default_application_adapter_registry
 from services.api.services.readiness_service import ApplicationReadinessService
+from services.orchestrator.assisted_application_workflow import (
+    AssistedApplicationWorkflow,
+    persist_assisted_workflow_telemetry,
+)
 
 logger = logging.getLogger("agentflow.applications")
 
@@ -39,6 +44,7 @@ router = APIRouter(
 )
 
 _readiness_service = ApplicationReadinessService()
+_assisted_workflow = AssistedApplicationWorkflow()
 
 
 class ReadinessCheckRequest(BaseModel):
@@ -143,6 +149,35 @@ class RetryApplicationResponse(BaseModel):
 class WithdrawApplicationRequest(BaseModel):
     user_id: str
     reason: Optional[str] = None
+
+
+class WorkflowConfirmRequest(BaseModel):
+    user_id: str
+    confirmed_job_id: str
+    confirmed_destination_domain: str
+    confirmed: bool = True
+    confirmation_note: Optional[str] = None
+    runtime_flags: Optional[Dict[str, Any]] = None
+
+
+class AssistedWorkflowStateResponse(BaseModel):
+    workflow_id: str
+    user_id: str
+    application_id: Optional[str] = None
+    current_stage: str
+    is_paused: bool
+    pause_reason: Optional[str] = None
+    idempotency_key: Optional[str] = None
+    destination_domain: Optional[str] = None
+    retry_count: int = 0
+    application: Optional[ApplicationRecordResponse] = None
+    preview: Optional[Dict[str, Any]] = None
+    readiness: Optional[Dict[str, Any]] = None
+    application_result: Optional[Dict[str, Any]] = None
+    audit_trail: List[Dict[str, Any]] = Field(default_factory=list)
+    agent_runs: List[Dict[str, Any]] = Field(default_factory=list)
+    errors: List[str] = Field(default_factory=list)
+    duplicate_prevented: bool = False
 
 
 def _application_to_response(model: ApplicationModel) -> ApplicationRecordResponse:
@@ -454,7 +489,6 @@ async def prepare_application(
     if job.id != persisted_job_id:
         job = job.model_copy(update={"id": persisted_job_id})
 
-    app_repo = ApplicationRepository(session)
     existing_submitted_job_ids = (
         [] if request.allow_duplicate_for_job else ctx["existing_submitted_job_ids"]
     )
@@ -478,61 +512,15 @@ async def prepare_application(
         if preview.readiness.is_ready_for_submission
         else ApplicationStatus.DRAFT
     )
-    payload_snapshot = _preview_to_payload(preview)
-
-    try:
-        app_row, created = await app_repo.create_or_get_application(
-            user_id=request.user_id,
-            job_id=persisted_job_id,
-            package_id=ctx["package_id"],
-            destination_domain=preview.destination_domain,
-            destination_url=preview.destination_url,
-            idempotency_key=preview.idempotency_key,
-            initial_status=initial_status,
-            submitted_payload=payload_snapshot,
-            allow_duplicate_for_job=request.allow_duplicate_for_job,
-        )
-    except DuplicateApplicationError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=str(exc),
-        ) from exc
-    except PermissionError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=str(exc),
-        ) from exc
-
-    # If the user resolved blockers on a previously drafted record, promote cleanly to ready_for_review.
-    if not created:
-        if (
-            app_row.status == ApplicationStatus.DRAFT.value
-            and preview.readiness.is_ready_for_submission
-        ):
-            app_row = (
-                await app_repo.mark_ready_for_review(
-                    user_id=request.user_id,
-                    application_id=app_row.id,
-                    preview_payload=payload_snapshot,
-                    details={"reason": "Blockers resolved on re-prepare"},
-                )
-                or app_row
-            )
-        elif (
-            app_row.status == ApplicationStatus.READY_FOR_REVIEW.value
-            and not preview.readiness.is_ready_for_submission
-        ):
-            app_row = (
-                await app_repo.transition_status(
-                    user_id=request.user_id,
-                    application_id=app_row.id,
-                    to_status=ApplicationStatus.DRAFT,
-                    event_type="readiness_blocked",
-                    details={"blocker_count": len(preview.blockers)},
-                    submitted_payload=payload_snapshot,
-                )
-                or app_row
-            )
+    app_row, created = await _upsert_and_sync_prepared_application(
+        session=session,
+        user_id=request.user_id,
+        job_id=persisted_job_id,
+        package_id=ctx["package_id"],
+        preview=preview,
+        initial_status=initial_status,
+        allow_duplicate_for_job=request.allow_duplicate_for_job,
+    )
 
     await AuditEventRepository(session).log_event(
         user_id=request.user_id,
@@ -552,6 +540,430 @@ async def prepare_application(
         created=created,
         preview=preview,
     )
+
+
+async def _upsert_and_sync_prepared_application(
+    session: AsyncSession,
+    user_id: str,
+    job_id: str,
+    package_id: Optional[str],
+    preview: ApplicationPreview,
+    initial_status: ApplicationStatus,
+    allow_duplicate_for_job: bool = False,
+) -> Tuple[ApplicationModel, bool]:
+    """Shared helper to create/reuse an ApplicationModel and keep draft/ready status synchronized."""
+    app_repo = ApplicationRepository(session)
+    payload_snapshot = _preview_to_payload(preview)
+
+    try:
+        app_row, created = await app_repo.create_or_get_application(
+            user_id=user_id,
+            job_id=job_id,
+            package_id=package_id,
+            destination_domain=preview.destination_domain,
+            destination_url=preview.destination_url,
+            idempotency_key=preview.idempotency_key,
+            initial_status=initial_status,
+            submitted_payload=payload_snapshot,
+            allow_duplicate_for_job=allow_duplicate_for_job,
+        )
+    except DuplicateApplicationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+
+    if not created:
+        if (
+            app_row.status == ApplicationStatus.DRAFT.value
+            and preview.readiness.is_ready_for_submission
+        ):
+            app_row = (
+                await app_repo.mark_ready_for_review(
+                    user_id=user_id,
+                    application_id=app_row.id,
+                    preview_payload=payload_snapshot,
+                    details={"reason": "Blockers resolved on re-prepare"},
+                )
+                or app_row
+            )
+        elif (
+            app_row.status == ApplicationStatus.READY_FOR_REVIEW.value
+            and not preview.readiness.is_ready_for_submission
+        ):
+            app_row = (
+                await app_repo.transition_status(
+                    user_id=user_id,
+                    application_id=app_row.id,
+                    to_status=ApplicationStatus.DRAFT,
+                    event_type="readiness_blocked",
+                    details={"blocker_count": len(preview.blockers)},
+                    submitted_payload=payload_snapshot,
+                )
+                or app_row
+            )
+    return app_row, created
+
+
+async def _load_workflow_state_for_user(
+    workflow_id: str,
+    user_id: str,
+    session: AsyncSession,
+) -> Dict[str, Any]:
+    """Load workflow state from memory checkpointer or durable DB CheckpointRepository."""
+    state = _assisted_workflow.load_state(workflow_id)
+    if state:
+        if state.get("user_id") != user_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Workflow '{workflow_id}' not found.",
+            )
+        return dict(state)
+
+    checkpoint = await CheckpointRepository(session).get_latest_checkpoint(
+        workflow_id=workflow_id, user_id=user_id
+    )
+    if not checkpoint or not checkpoint.state_payload:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Workflow '{workflow_id}' not found.",
+        )
+
+    restored = dict(checkpoint.state_payload)
+    _assisted_workflow.checkpointer.save_checkpoint(
+        workflow_id, restored, checkpoint.current_stage
+    )
+    return restored
+
+
+def _state_to_workflow_response(
+    wf_state: Dict[str, Any],
+    app_row: Optional[ApplicationModel] = None,
+    duplicate_prevented: bool = False,
+) -> AssistedWorkflowStateResponse:
+    return AssistedWorkflowStateResponse(
+        workflow_id=wf_state["workflow_id"],
+        user_id=wf_state["user_id"],
+        application_id=wf_state.get("application_id") or (app_row.id if app_row else None),
+        current_stage=wf_state.get("current_stage", "awaiting_submission_confirmation"),
+        is_paused=bool(wf_state.get("is_paused", False)),
+        pause_reason=wf_state.get("pause_reason"),
+        idempotency_key=wf_state.get("idempotency_key"),
+        destination_domain=wf_state.get("destination_domain"),
+        retry_count=int(wf_state.get("retry_count") or 0),
+        application=_application_to_response(app_row) if app_row else None,
+        preview=wf_state.get("application_preview"),
+        readiness=wf_state.get("readiness_result"),
+        application_result=wf_state.get("application_result"),
+        audit_trail=list(wf_state.get("audit_trail") or []),
+        agent_runs=list(wf_state.get("agent_runs") or []),
+        errors=list(wf_state.get("errors") or []),
+        duplicate_prevented=duplicate_prevented,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Week 4 Phase 4: LangGraph AssistedApplicationWorkflow Endpoints
+# ---------------------------------------------------------------------------
+
+
+@router.post(
+    "/workflow/start",
+    response_model=AssistedWorkflowStateResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Start LangGraph AssistedApplicationWorkflow up to human confirmation gate",
+)
+async def start_assisted_application_workflow(
+    request: PrepareApplicationRequest,
+    session: AsyncSession = Depends(get_async_session),
+) -> AssistedWorkflowStateResponse:
+    """
+    Execute `AssistedApplicationWorkflow` through `check_readiness_and_preview`,
+    pause at `awaiting_submission_confirmation`, persist `ApplicationModel`, durable
+    checkpoint, `AgentRunModel` telemetry, and `AuditEventModel`.
+    """
+    candidate, job, ctx = await _resolve_candidate_and_job(request, session)
+    persisted_job_id = await _ensure_job_persisted(job, session)
+    if job.id != persisted_job_id:
+        job = job.model_copy(update={"id": persisted_job_id})
+
+    existing_submitted_job_ids = (
+        [] if request.allow_duplicate_for_job else ctx["existing_submitted_job_ids"]
+    )
+    wf_state = _assisted_workflow.start({
+        "user_id": request.user_id,
+        "extracted_profile": candidate.model_dump(mode="json"),
+        "target_job": job.model_dump(mode="json"),
+        "package_id": ctx["package_id"],
+        "tailored_resume": ctx["tailored_resume"],
+        "cover_letter": ctx["cover_letter"],
+        "form_answers": ctx["form_answers"] or {},
+        "is_package_approved": ctx["is_package_approved"],
+        "excluded_organizations": ctx["excluded_organizations"],
+        "existing_submitted_job_ids": existing_submitted_job_ids,
+        "preferred_adapter": request.preferred_adapter,
+        "runtime_flags": request.runtime_flags,
+    })
+
+    preview_dict = wf_state.get("application_preview")
+    app_row: Optional[ApplicationModel] = None
+    if preview_dict:
+        preview = ApplicationPreview.model_validate(preview_dict)
+        initial_status = (
+            ApplicationStatus.READY_FOR_REVIEW
+            if preview.readiness.is_ready_for_submission
+            else ApplicationStatus.DRAFT
+        )
+        app_row, _ = await _upsert_and_sync_prepared_application(
+            session=session,
+            user_id=request.user_id,
+            job_id=persisted_job_id,
+            package_id=ctx["package_id"],
+            preview=preview,
+            initial_status=initial_status,
+            allow_duplicate_for_job=request.allow_duplicate_for_job,
+        )
+        wf_state["application_id"] = app_row.id
+        _assisted_workflow.checkpointer.save_checkpoint(
+            wf_state["workflow_id"], wf_state, wf_state["current_stage"]
+        )
+
+    await persist_assisted_workflow_telemetry(
+        session=session,
+        user_id=request.user_id,
+        state=wf_state,
+        event_type="assisted_workflow_started",
+        actor="user",
+    )
+    return _state_to_workflow_response(wf_state, app_row=app_row)
+
+
+@router.get(
+    "/workflow/{workflow_id}",
+    response_model=AssistedWorkflowStateResponse,
+    summary="Retrieve AssistedApplicationWorkflow checkpoint state",
+)
+async def get_assisted_workflow_state(
+    workflow_id: str,
+    user_id: str = Query(..., description="Owner user ID"),
+    session: AsyncSession = Depends(get_async_session),
+) -> AssistedWorkflowStateResponse:
+    """Inspect current or recovered checkpoint state strictly scoped to `user_id`."""
+    wf_state = await _load_workflow_state_for_user(workflow_id, user_id, session)
+    app_row = None
+    if wf_state.get("application_id"):
+        app_row = await ApplicationRepository(session).get_by_id(
+            user_id=user_id, application_id=wf_state["application_id"]
+        )
+    return _state_to_workflow_response(wf_state, app_row=app_row)
+
+
+@router.post(
+    "/workflow/{workflow_id}/confirm",
+    response_model=AssistedWorkflowStateResponse,
+    summary="Confirm and resume AssistedApplicationWorkflow through submission or handoff",
+)
+async def confirm_and_resume_assisted_workflow(
+    workflow_id: str,
+    request: WorkflowConfirmRequest,
+    session: AsyncSession = Depends(get_async_session),
+) -> AssistedWorkflowStateResponse:
+    """
+    Human confirmation gate for `AssistedApplicationWorkflow`.
+    Verifies exact job & destination, blocks if readiness blockers remain,
+    prevents duplicate adapter submissions, and persists DB outcome + telemetry.
+    """
+    prior_state = await _load_workflow_state_for_user(workflow_id, request.user_id, session)
+    prior_stage = prior_state.get("current_stage")
+    app_repo = ApplicationRepository(session)
+    app_id = prior_state.get("application_id")
+
+    if prior_stage in (
+        ApplicationStatus.SUBMITTED.value,
+        ApplicationStatus.HANDOFF_REQUIRED.value,
+    ):
+        app_row = (
+            await app_repo.get_by_id(user_id=request.user_id, application_id=app_id)
+            if app_id
+            else None
+        )
+        await AuditEventRepository(session).log_event(
+            user_id=request.user_id,
+            workflow_id=workflow_id,
+            event_type="duplicate_workflow_confirm_prevented",
+            actor="system",
+            details={"application_id": app_id, "stage": prior_stage},
+        )
+        return _state_to_workflow_response(
+            prior_state, app_row=app_row, duplicate_prevented=True
+        )
+
+    try:
+        wf_state = _assisted_workflow.resume_with_confirmation(
+            workflow_id=workflow_id,
+            confirmed_job_id=request.confirmed_job_id,
+            confirmed_destination_domain=request.confirmed_destination_domain,
+            confirmed=request.confirmed,
+            confirmation_note=request.confirmation_note,
+            runtime_flags=request.runtime_flags,
+        )
+    except ValueError as exc:
+        msg = str(exc)
+        status_code = (
+            status.HTTP_409_CONFLICT
+            if "blocked" in msg.lower()
+            else status.HTTP_400_BAD_REQUEST
+        )
+        raise HTTPException(status_code=status_code, detail=msg) from exc
+
+    app_row = (
+        await app_repo.get_by_id(user_id=request.user_id, application_id=app_id)
+        if app_id
+        else None
+    )
+    if app_row and request.confirmed and wf_state.get("application_result"):
+        if app_row.status == ApplicationStatus.READY_FOR_REVIEW.value:
+            app_row = (
+                await app_repo.confirm_application(
+                    user_id=request.user_id,
+                    application_id=app_row.id,
+                    expected_destination_domain=request.confirmed_destination_domain,
+                    confirmation_note=request.confirmation_note,
+                )
+                or app_row
+            )
+        result_obj = ApplicationResult.model_validate(wf_state["application_result"])
+        if app_row.status == ApplicationStatus.USER_CONFIRMED.value:
+            app_row = (
+                await app_repo.record_submission_result(
+                    user_id=request.user_id,
+                    application_id=app_row.id,
+                    result=result_obj,
+                )
+                or app_row
+            )
+
+    await persist_assisted_workflow_telemetry(
+        session=session,
+        user_id=request.user_id,
+        state=wf_state,
+        event_type=f"assisted_workflow_{wf_state.get('current_stage', 'resolved')}",
+        actor="user" if not request.confirmed else "agent",
+    )
+    return _state_to_workflow_response(wf_state, app_row=app_row)
+
+
+@router.post(
+    "/workflow/{workflow_id}/retry",
+    response_model=AssistedWorkflowStateResponse,
+    summary="Safely retry preparation checks in AssistedApplicationWorkflow",
+)
+async def retry_assisted_workflow_preparation(
+    workflow_id: str,
+    request: RetryApplicationRequest,
+    session: AsyncSession = Depends(get_async_session),
+) -> AssistedWorkflowStateResponse:
+    """
+    Safe preparation retry: refreshes candidate/package context from DB and re-runs
+    readiness & preview checks. Strictly rejects retrying already `submitted` workflows (409).
+    """
+    prior_state = await _load_workflow_state_for_user(workflow_id, request.user_id, session)
+    if prior_state.get("current_stage") == ApplicationStatus.SUBMITTED.value:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Safe retry not allowed: mutating submission already completed.",
+        )
+
+    resolve_req = ReadinessCheckRequest(
+        user_id=request.user_id,
+        job_id=(prior_state.get("target_job") or {}).get("id"),
+        package_id=prior_state.get("package_id"),
+        candidate_profile=request.candidate_profile,
+        job_listing=request.job_listing,
+        tailored_resume=request.tailored_resume or prior_state.get("tailored_resume"),
+        cover_letter=request.cover_letter or prior_state.get("cover_letter"),
+        form_answers=request.form_answers,
+        is_package_approved=request.is_package_approved,
+        preferred_adapter=request.preferred_adapter or prior_state.get("preferred_adapter"),
+        runtime_flags=request.runtime_flags or dict(prior_state.get("runtime_flags") or {}),
+    )
+    candidate, job, ctx = await _resolve_candidate_and_job(
+        resolve_req, session, exclude_duplicate_check=True
+    )
+
+    try:
+        wf_state = _assisted_workflow.retry_preparation(
+            workflow_id=workflow_id,
+            updated_profile=candidate.model_dump(mode="json"),
+            updated_job=job.model_dump(mode="json"),
+            updated_tailored_resume=ctx["tailored_resume"],
+            updated_form_answers=ctx["form_answers"] or {},
+            is_package_approved=ctx["is_package_approved"],
+            runtime_flags=resolve_req.runtime_flags,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    app_row = None
+    app_id = wf_state.get("application_id")
+    if app_id and wf_state.get("application_preview"):
+        app_repo = ApplicationRepository(session)
+        app_row = await app_repo.get_by_id(user_id=request.user_id, application_id=app_id)
+        preview = ApplicationPreview.model_validate(wf_state["application_preview"])
+        if app_row:
+            if app_row.status in (
+                ApplicationStatus.FAILED.value,
+                ApplicationStatus.HANDOFF_REQUIRED.value,
+            ):
+                app_row = (
+                    await app_repo.reset_for_safe_retry(
+                        user_id=request.user_id,
+                        application_id=app_row.id,
+                        reason=request.reason,
+                    )
+                    or app_row
+                )
+            if (
+                app_row.status == ApplicationStatus.DRAFT.value
+                and preview.readiness.is_ready_for_submission
+            ):
+                app_row = (
+                    await app_repo.mark_ready_for_review(
+                        user_id=request.user_id,
+                        application_id=app_row.id,
+                        preview_payload=_preview_to_payload(preview),
+                    )
+                    or app_row
+                )
+            elif (
+                app_row.status == ApplicationStatus.READY_FOR_REVIEW.value
+                and not preview.readiness.is_ready_for_submission
+            ):
+                app_row = (
+                    await app_repo.transition_status(
+                        user_id=request.user_id,
+                        application_id=app_row.id,
+                        to_status=ApplicationStatus.DRAFT,
+                        event_type="readiness_blocked_on_retry",
+                        details={"blocker_count": len(preview.blockers)},
+                        submitted_payload=_preview_to_payload(preview),
+                    )
+                    or app_row
+                )
+
+    await persist_assisted_workflow_telemetry(
+        session=session,
+        user_id=request.user_id,
+        state=wf_state,
+        event_type="assisted_workflow_safe_retry",
+        actor="user",
+    )
+    return _state_to_workflow_response(wf_state, app_row=app_row)
 
 
 @router.get(

@@ -56,4 +56,22 @@ class AgentFlowWorkflowState(TypedDict, total=False):
     package_id: Optional[str]
     package_approved: bool
     package_feedback: Optional[str]
+    # ── Week 4 Phase 4: Assisted Application Workflow ─────────────────────────
+    application_id: Optional[str]
+    idempotency_key: Optional[str]
+    destination_domain: Optional[str]
+    destination_url: Optional[str]
+    preferred_adapter: Optional[str]
+    runtime_flags: Dict[str, Any]
+    excluded_organizations: List[str]
+    existing_submitted_job_ids: List[str]
+    is_package_approved: Optional[bool]
+    readiness_result: Optional[Dict[str, Any]]
+    application_preview: Optional[Dict[str, Any]]
+    submission_confirmed: bool
+    confirmed_job_id: Optional[str]
+    confirmed_destination_domain: Optional[str]
+    confirmation_note: Optional[str]
+    application_result: Optional[Dict[str, Any]]
+    agent_runs: List[Dict[str, Any]]
 

@@ -916,6 +916,26 @@ export interface RetryApplicationResponse {
   message: string;
 }
 
+export interface AssistedWorkflowStateResponse {
+  workflow_id: string;
+  user_id: string;
+  application_id?: string | null;
+  current_stage: string;
+  is_paused: boolean;
+  pause_reason?: string | null;
+  idempotency_key?: string | null;
+  destination_domain?: string | null;
+  retry_count: number;
+  application?: ApplicationRecord | null;
+  preview?: ApplicationPreview | null;
+  readiness?: ApplicationReadiness | null;
+  application_result?: ApplicationResult | null;
+  audit_trail: Array<{ stage: string; message: string; [k: string]: any }>;
+  agent_runs: Array<Record<string, any>>;
+  errors: string[];
+  duplicate_prevented: boolean;
+}
+
 export const applicationsApi = {
   listAdapters: () => request<AdapterDescriptor[]>("/api/v1/applications/adapters"),
 
@@ -1045,4 +1065,65 @@ export const applicationsApi = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+
+  startWorkflow: (body: {
+    user_id: string;
+    job_id?: string;
+    package_id?: string;
+    candidate_profile?: Record<string, any>;
+    job_listing?: Record<string, any>;
+    tailored_resume?: Record<string, any>;
+    cover_letter?: Record<string, any>;
+    form_answers?: Record<string, string>;
+    is_package_approved?: boolean;
+    preferred_adapter?: string;
+    runtime_flags?: Record<string, any>;
+    allow_duplicate_for_job?: boolean;
+  }) =>
+    request<AssistedWorkflowStateResponse>("/api/v1/applications/workflow/start", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  getWorkflow: (workflowId: string, userId: string) =>
+    request<AssistedWorkflowStateResponse>(
+      `/api/v1/applications/workflow/${workflowId}?user_id=${encodeURIComponent(userId)}`
+    ),
+
+  confirmWorkflow: (
+    workflowId: string,
+    body: {
+      user_id: string;
+      confirmed_job_id: string;
+      confirmed_destination_domain: string;
+      confirmed?: boolean;
+      confirmation_note?: string;
+      runtime_flags?: Record<string, any>;
+    }
+  ) =>
+    request<AssistedWorkflowStateResponse>(
+      `/api/v1/applications/workflow/${workflowId}/confirm`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      }
+    ),
+
+  retryWorkflow: (
+    workflowId: string,
+    body: {
+      user_id: string;
+      reason?: string;
+      form_answers?: Record<string, string>;
+      is_package_approved?: boolean;
+      runtime_flags?: Record<string, any>;
+    }
+  ) =>
+    request<AssistedWorkflowStateResponse>(
+      `/api/v1/applications/workflow/${workflowId}/retry`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      }
+    ),
 };
