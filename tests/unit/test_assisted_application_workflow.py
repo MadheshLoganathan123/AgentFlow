@@ -450,3 +450,113 @@ async def test_phase4_workflow_rest_endpoints_db_telemetry_recovery_and_isolatio
         "assisted_workflow_submitted",
         "duplicate_workflow_confirm_prevented",
     }.issubset(audit_types)
+
+
+@pytest.mark.asyncio
+async def test_frontend_demo_payload_and_contract_alignment(
+    client_with_session: TestClient,
+):
+    """
+    Verify exact Next.js frontend payloads (`usr_demo_01`, inline candidate_profile &
+    job_listing without pre-seeded User rows) round-trip cleanly with all TS schema fields.
+    """
+    demo_candidate = {
+        "user_id": "usr_demo_01",
+        "full_name": "Alex Rivera",
+        "email": "alex.rivera@example.com",
+        "phone": "+1-415-555-0142",
+        "primary_location": "San Francisco, CA",
+        "total_years_experience": 6,
+        "work_authorization": "US Citizen",
+        "is_profile_confirmed": True,
+        "skills": [{"name": "Python", "category": "technical", "verification_state": "verified_fact"}],
+        "experience": [
+            {
+                "company": "DataFlow Corp",
+                "title": "Senior Backend Engineer",
+                "location": "San Francisco, CA",
+                "start_date": "2021-01",
+                "is_current": True,
+                "highlights": ["Built async Python ingestion pipelines."],
+                "skills_used": ["Python"],
+                "evidence": {
+                    "source_type": "resume_text",
+                    "source_identifier": "resume_page_1",
+                    "raw_snippet": "Senior Backend Engineer at DataFlow Corp",
+                },
+            }
+        ],
+    }
+
+    # 1. Clean card (`pkg_01`) starts workflow -> ready_for_review -> confirm -> submitted
+    start_resp = client_with_session.post(
+        "/api/v1/applications/workflow/start",
+        json={
+            "user_id": "usr_demo_01",
+            "job_id": "job_cloudscale_01",
+            "candidate_profile": demo_candidate,
+            "job_listing": {
+                "id": "job_cloudscale_01",
+                "source_name": "lever",
+                "source_url": "https://jobs.lever.co/cloudscale/senior-backend",
+                "destination_url": "https://jobs.lever.co/cloudscale/senior-backend",
+                "title": "Senior Backend Engineer",
+                "organization": "CloudScale Data Technologies",
+                "location": "San Francisco, CA",
+                "work_mode": "hybrid",
+                "seniority": "senior",
+                "skills_required": ["Python"],
+                "description_text": "Python backend role.",
+                "content_hash": "sample_hash_pkg_01",
+                "is_active": True,
+            },
+            "tailored_resume": {"full_markdown_text": "# Alex Rivera\nPython Engineer"},
+            "cover_letter": {"full_text": "Dear CloudScale Hiring Team..."},
+            "form_answers": {},
+            "is_package_approved": True,
+        },
+    )
+    assert start_resp.status_code == 200, start_resp.text
+    wf = start_resp.json()
+    for key in (
+        "workflow_id",
+        "user_id",
+        "application_id",
+        "current_stage",
+        "is_paused",
+        "application",
+        "preview",
+        "readiness",
+        "audit_trail",
+        "agent_runs",
+    ):
+        assert key in wf
+    assert wf["application"]["status"] == "ready_for_review"
+    assert wf["preview"]["readiness"]["is_ready_for_submission"] is True
+
+    confirm_resp = client_with_session.post(
+        f"/api/v1/applications/workflow/{wf['workflow_id']}/confirm",
+        json={
+            "user_id": "usr_demo_01",
+            "confirmed_job_id": wf["preview"]["job_id"],
+            "confirmed_destination_domain": wf["preview"]["destination_domain"],
+            "confirmed": True,
+            "confirmation_note": "Confirmed from ApplicationPreviewModal",
+        },
+    )
+    assert confirm_resp.status_code == 200, confirm_resp.text
+    assert confirm_resp.json()["application"]["status"] == "submitted"
+
+    # 2. Status Board list & timeline match TS ApplicationRecord & ApplicationEventRecord contracts
+    board_resp = client_with_session.get("/api/v1/applications?user_id=usr_demo_01")
+    assert board_resp.status_code == 200
+    rows = board_resp.json()
+    assert len(rows) == 1
+    assert rows[0]["status"] == "submitted"
+
+    events_resp = client_with_session.get(
+        f"/api/v1/applications/{rows[0]['id']}/events?user_id=usr_demo_01"
+    )
+    assert events_resp.status_code == 200
+    assert len(events_resp.json()) >= 3
+

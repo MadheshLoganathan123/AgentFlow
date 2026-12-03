@@ -17,13 +17,19 @@ import {
   Play,
   Copy,
   Check,
+  KanbanSquare,
+  Send,
 } from "lucide-react";
 import {
+  AssistedWorkflowStateResponse,
+  applicationsApi,
   packagesApi,
   PreparedPackageResponse,
   researchApi,
 } from "@/lib/api";
 import { SourceCitationCards } from "@/components/SourceCitationCards";
+import { ApplicationPreviewModal } from "@/components/ApplicationPreviewModal";
+import { ApplicationStatusBoard } from "@/components/ApplicationStatusBoard";
 
 interface ApplicationPackageCard {
   id: string;
@@ -36,9 +42,46 @@ interface ApplicationPackageCard {
   warnings: string[];
   tailoredResumeVersion: string;
   coverLetterSnippet: string;
-  status: "ready_for_review" | "user_confirmed" | "submitted";
+  status: "ready_for_review" | "user_confirmed" | "submitted" | "handoff_required";
   prepared?: PreparedPackageResponse;
+  candidateProfile?: Record<string, any>;
+  jobListing?: Record<string, any>;
 }
+
+const DEMO_VERIFIED_CANDIDATE = {
+  user_id: "usr_demo_01",
+  full_name: "Alex Rivera",
+  email: "alex.rivera@example.com",
+  phone: "+1-415-555-0142",
+  primary_location: "San Francisco, CA",
+  total_years_experience: 6,
+  work_authorization: "US Citizen",
+  is_profile_confirmed: true,
+  skills: [
+    { name: "Python", category: "technical", verification_state: "verified_fact" },
+    { name: "FastAPI", category: "technical", verification_state: "verified_fact" },
+    { name: "PostgreSQL", category: "technical", verification_state: "verified_fact" },
+  ],
+  experience: [
+    {
+      company: "DataFlow Corp",
+      title: "Senior Backend Engineer",
+      location: "San Francisco, CA",
+      start_date: "2021-01",
+      end_date: "Present",
+      is_current: true,
+      highlights: [
+        "Built asynchronous Python and FastAPI ingestion services backed by PostgreSQL.",
+      ],
+      skills_used: ["Python", "FastAPI", "PostgreSQL"],
+      evidence: {
+        source_type: "resume_text",
+        source_identifier: "resume_page_1",
+        raw_snippet: "Senior Backend Engineer at DataFlow Corp",
+      },
+    },
+  ],
+};
 
 const SAMPLE_PACKAGES: ApplicationPackageCard[] = [
   {
@@ -53,6 +96,24 @@ const SAMPLE_PACKAGES: ApplicationPackageCard[] = [
     coverLetterSnippet:
       "Dear CloudScale Hiring Team, I am writing to express my strong interest in the Senior Backend Engineer position. With 5+ years building asynchronous Python microservices and scaling PostgreSQL workloads, I look forward to contributing immediately...",
     status: "ready_for_review",
+    candidateProfile: DEMO_VERIFIED_CANDIDATE,
+    jobListing: {
+      id: "job_cloudscale_01",
+      source_name: "lever",
+      source_url: "https://jobs.lever.co/cloudscale/senior-backend",
+      destination_url: "https://jobs.lever.co/cloudscale/senior-backend",
+      title: "Senior Backend Engineer (Python / Distributed Systems)",
+      organization: "CloudScale Data Technologies",
+      location: "San Francisco, CA",
+      work_mode: "hybrid",
+      seniority: "senior",
+      skills_required: ["Python", "FastAPI", "PostgreSQL"],
+      skills_preferred: ["Kafka"],
+      description_text:
+        "Build asynchronous Python and FastAPI microservices backed by PostgreSQL.",
+      content_hash: "sample_hash_pkg_01",
+      is_active: true,
+    },
   },
   {
     id: "pkg_02",
@@ -66,74 +127,72 @@ const SAMPLE_PACKAGES: ApplicationPackageCard[] = [
     coverLetterSnippet:
       "To the Synthetix Labs Engineering Team, My background in distributed orchestration and LangGraph state machines aligns cleanly with your core platform objectives...",
     status: "ready_for_review",
+    candidateProfile: {
+      ...DEMO_VERIFIED_CANDIDATE,
+      work_authorization: null,
+    },
+    jobListing: {
+      id: "job_synthetix_02",
+      source_name: "greenhouse",
+      source_url: "https://boards.greenhouse.io/synthetix/jobs/902",
+      destination_url: "https://boards.greenhouse.io/synthetix/jobs/902",
+      title: "Lead AI Application Architect",
+      organization: "Synthetix Labs",
+      location: "Remote",
+      work_mode: "remote",
+      seniority: "lead",
+      skills_required: ["Python", "LangGraph"],
+      skills_preferred: ["Kubernetes"],
+      description_text: "Lead distributed orchestration and LangGraph agent architecture.",
+      content_hash: "sample_hash_pkg_02",
+      is_active: true,
+    },
   },
 ];
 
 type WorkspaceTab = "resume" | "cover" | "email" | "research" | "interview";
+type ViewMode = "packages" | "status_board";
 
 export const ApplicationPackagesView: React.FC = () => {
   const [packages, setPackages] = useState<ApplicationPackageCard[]>(SAMPLE_PACKAGES);
+  const [viewMode, setViewMode] = useState<ViewMode>("packages");
   const [previewPackage, setPreviewPackage] = useState<ApplicationPackageCard | null>(null);
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("resume");
   const [isPreparing, setIsPreparing] = useState(false);
+  const [launchingAppPkgId, setLaunchingAppPkgId] = useState<string | null>(null);
+  const [activeWorkflowModal, setActiveWorkflowModal] =
+    useState<AssistedWorkflowStateResponse | null>(null);
+  const [statusRefreshTrigger, setStatusRefreshTrigger] = useState(0);
   const [prepareError, setPrepareError] = useState<string | null>(null);
   const [copiedEmail, setCopiedEmail] = useState(false);
 
   const handleRunLiveWorkflow = async () => {
     setIsPreparing(true);
     setPrepareError(null);
+    const liveCandidate = DEMO_VERIFIED_CANDIDATE;
+    const liveJob = {
+      id: "job_cloudscale_live",
+      source_name: "lever",
+      source_url: "https://jobs.lever.co/cloudscale/senior-backend-live",
+      destination_url: "https://jobs.lever.co/cloudscale/senior-backend-live",
+      title: "Senior Backend Engineer",
+      organization: "CloudScale Data Technologies",
+      location: "San Francisco, CA",
+      work_mode: "hybrid",
+      seniority: "senior",
+      skills_required: ["Python", "FastAPI", "PostgreSQL", "Kafka"],
+      skills_preferred: ["Kubernetes"],
+      description_text:
+        "CloudScale Data Technologies is hiring a Senior Backend Engineer to build Python/FastAPI and PostgreSQL ingestion pipelines.",
+      content_hash: "live_demo_hash_01",
+      is_active: true,
+    };
     try {
       const prepared = await packagesApi.preparePackage({
         user_id: "usr_demo_01",
         save_to_db: false,
-        candidate_profile: {
-          user_id: "usr_demo_01",
-          full_name: "Alex Rivera",
-          email: "alex.rivera@example.com",
-          primary_location: "San Francisco, CA",
-          total_years_experience: 6,
-          work_authorization: "US Citizen",
-          skills: [
-            { name: "Python", category: "technical", verification_state: "verified_fact" },
-            { name: "FastAPI", category: "technical", verification_state: "verified_fact" },
-            { name: "PostgreSQL", category: "technical", verification_state: "verified_fact" },
-          ],
-          experience: [
-            {
-              company: "DataFlow Corp",
-              title: "Senior Backend Engineer",
-              location: "San Francisco, CA",
-              start_date: "2021-01",
-              end_date: "Present",
-              is_current: true,
-              highlights: [
-                "Built asynchronous Python and FastAPI ingestion services backed by PostgreSQL.",
-              ],
-              skills_used: ["Python", "FastAPI", "PostgreSQL"],
-              evidence: {
-                source_type: "resume_text",
-                source_identifier: "resume_page_1",
-                raw_snippet: "Senior Backend Engineer at DataFlow Corp",
-              },
-            },
-          ],
-        },
-        job_listing: {
-          id: "job_cloudscale_live",
-          source_name: "lever",
-          source_url: "https://jobs.lever.co/cloudscale/senior-backend",
-          destination_url: "https://jobs.lever.co/cloudscale/senior-backend",
-          title: "Senior Backend Engineer",
-          organization: "CloudScale Data Technologies",
-          location: "San Francisco, CA",
-          work_mode: "hybrid",
-          seniority: "senior",
-          skills_required: ["Python", "FastAPI", "PostgreSQL", "Kafka"],
-          skills_preferred: ["Kubernetes"],
-          description_text:
-            "CloudScale Data Technologies is hiring a Senior Backend Engineer to build Python/FastAPI and PostgreSQL ingestion pipelines.",
-          content_hash: "live_demo_hash_01",
-        },
+        candidate_profile: liveCandidate,
+        job_listing: liveJob,
       });
 
       const coverParagraphs = prepared.cover_letter?.paragraphs || [];
@@ -155,6 +214,8 @@ export const ApplicationPackagesView: React.FC = () => {
         coverLetterSnippet: firstPara,
         status: prepared.is_user_approved ? "user_confirmed" : "ready_for_review",
         prepared,
+        candidateProfile: liveCandidate,
+        jobListing: liveJob,
       };
       setPackages((prev) => [newCard, ...prev]);
       setPreviewPackage(newCard);
@@ -163,6 +224,62 @@ export const ApplicationPackagesView: React.FC = () => {
       setPrepareError(err?.message || "Failed to execute LangGraph preparation workflow.");
     } finally {
       setIsPreparing(false);
+    }
+  };
+
+  const handleOpenApplicationPreview = async (pkg: ApplicationPackageCard) => {
+    setLaunchingAppPkgId(pkg.id);
+    setPrepareError(null);
+    try {
+      const formAnswers: Record<string, string> = {};
+      for (const ans of pkg.prepared?.question_answers?.answers || []) {
+        if (ans?.question) {
+          formAnswers[String(ans.question)] = String(ans.answer || "");
+        }
+      }
+
+      const started = await applicationsApi.startWorkflow({
+        user_id: pkg.prepared?.user_id || "usr_demo_01",
+        job_id: pkg.prepared?.job_id || pkg.jobListing?.id,
+        package_id: pkg.prepared?.package_id || undefined,
+        candidate_profile: pkg.candidateProfile || DEMO_VERIFIED_CANDIDATE,
+        job_listing: pkg.jobListing,
+        tailored_resume: pkg.prepared?.tailored_resume || {
+          title: pkg.tailoredResumeVersion,
+          full_markdown_text: `# ${pkg.jobTitle}\n${pkg.tailoredResumeVersion}`,
+          unsupported_claim_warnings: pkg.warnings,
+        },
+        cover_letter: pkg.prepared?.cover_letter || {
+          full_text: pkg.coverLetterSnippet,
+        },
+        form_answers: formAnswers,
+        is_package_approved: pkg.blockers.length === 0,
+      });
+
+      setActiveWorkflowModal(started);
+      setStatusRefreshTrigger((n) => n + 1);
+    } catch (err: any) {
+      setPrepareError(
+        err?.message || "Failed to initialize AssistedApplicationWorkflow preview."
+      );
+    } finally {
+      setLaunchingAppPkgId(null);
+    }
+  };
+
+  const handleWorkflowModalStateUpdated = (updated: AssistedWorkflowStateResponse) => {
+    setActiveWorkflowModal(updated);
+    setStatusRefreshTrigger((n) => n + 1);
+    const nextStage = updated.application?.status || updated.current_stage;
+    if (nextStage === "submitted" || nextStage === "handoff_required") {
+      const targetJobId = updated.preview?.job_id;
+      setPackages((prev) =>
+        prev.map((item) =>
+          item.jobListing?.id === targetJobId || item.prepared?.job_id === targetJobId
+            ? { ...item, status: nextStage }
+            : item
+        )
+      );
     }
   };
 
@@ -187,23 +304,48 @@ export const ApplicationPackagesView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Banner */}
-      <div className="p-4 bg-app-card rounded-xl border border-border-default shadow-dark-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+      {/* Top Banner & Mode Switcher */}
+      <div className="p-4 bg-app-card rounded-xl border border-border-default shadow-dark-sm flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3">
         <div className="flex items-center space-x-3">
           <div className="p-2.5 rounded-lg bg-accent-purple/10 border border-accent-purple/20 text-accent-purple">
             <FileText className="w-5 h-5" />
           </div>
           <div>
             <h3 className="text-sm font-bold text-content-primary">
-              Application Readiness & Tailored Document Packages
+              Application Readiness, Preview Gate & Status Board
             </h3>
             <p className="text-xs text-content-secondary">
-              LangGraph-orchestrated resume diffs, cover letters, outreach drafts, cited research, and non-bypassable human approval gates.
+              LangGraph-orchestrated tailored documents, per-job confirmation preview, safe handoff, and live application lifecycle tracking.
             </p>
           </div>
         </div>
 
-        <div className="flex items-center space-x-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center p-1 rounded-lg bg-app-cardSecondary border border-border-subtle">
+            <button
+              onClick={() => setViewMode("packages")}
+              className={`flex items-center space-x-1.5 px-3 py-1 rounded-md text-xs font-semibold transition ${
+                viewMode === "packages"
+                  ? "bg-accent-primary text-white"
+                  : "text-content-secondary hover:text-content-primary"
+              }`}
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>Tailored Packages</span>
+            </button>
+            <button
+              onClick={() => setViewMode("status_board")}
+              className={`flex items-center space-x-1.5 px-3 py-1 rounded-md text-xs font-semibold transition ${
+                viewMode === "status_board"
+                  ? "bg-accent-primary text-white"
+                  : "text-content-secondary hover:text-content-primary"
+              }`}
+            >
+              <KanbanSquare className="w-3.5 h-3.5" />
+              <span>Status Board</span>
+            </button>
+          </div>
+
           <button
             onClick={handleRunLiveWorkflow}
             disabled={isPreparing}
@@ -226,8 +368,13 @@ export const ApplicationPackagesView: React.FC = () => {
         </div>
       )}
 
-      {/* Package Cards */}
-      <div className="space-y-4">
+      {viewMode === "status_board" ? (
+        <ApplicationStatusBoard
+          userId="usr_demo_01"
+          refreshTrigger={statusRefreshTrigger}
+        />
+      ) : (
+        <div className="space-y-4">
         {packages.map((pkg) => (
           <div
             key={pkg.id}
@@ -318,26 +465,53 @@ export const ApplicationPackagesView: React.FC = () => {
                 </button>
               </div>
 
-              {pkg.status !== "user_confirmed" ? (
-                <button
-                  onClick={() => confirmPackage(pkg)}
-                  disabled={pkg.blockers.length > 0}
-                  className="px-4 py-2 rounded-lg bg-accent-emerald hover:bg-emerald-600 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold flex items-center space-x-1.5 shadow-dark-sm transition"
-                >
-                  <Lock className="w-3.5 h-3.5" />
-                  <span>Review & Authorize Application</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              ) : (
-                <div className="text-xs font-semibold text-accent-emerald flex items-center space-x-1.5">
-                  <CheckCircle className="w-4 h-4" />
-                  <span>Confirmed by Candidate (Ready for assisted handoff)</span>
-                </div>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {pkg.status === "submitted" || pkg.status === "handoff_required" ? (
+                  <button
+                    onClick={() => setViewMode("status_board")}
+                    className="px-4 py-2 rounded-lg bg-accent-emerald/15 text-accent-emerald border border-accent-emerald/30 text-xs font-bold flex items-center space-x-1.5"
+                  >
+                    <CheckCircle className="w-3.5 h-3.5" />
+                    <span>
+                      {pkg.status === "handoff_required"
+                        ? "Handoff Prepared (View Board)"
+                        : "Submitted (View Board)"}
+                    </span>
+                  </button>
+                ) : (
+                  <div className="flex items-center space-x-2">
+                    {pkg.status !== "user_confirmed" && (
+                      <button
+                        onClick={() => confirmPackage(pkg)}
+                        disabled={pkg.blockers.length > 0}
+                        className="px-3 py-2 rounded-lg bg-app-cardSecondary hover:bg-app-panel disabled:opacity-40 disabled:cursor-not-allowed text-content-primary text-xs font-semibold border border-border-subtle flex items-center space-x-1.5 transition"
+                      >
+                        <Lock className="w-3.5 h-3.5" />
+                        <span>Approve Package</span>
+                      </button>
+                    )}
+
+                    <button
+                      onClick={() => handleOpenApplicationPreview(pkg)}
+                      disabled={launchingAppPkgId === pkg.id}
+                      className="px-4 py-2 rounded-lg bg-accent-emerald hover:bg-emerald-600 disabled:opacity-50 text-white text-xs font-bold flex items-center space-x-1.5 shadow-dark-sm transition"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>
+                        {launchingAppPkgId === pkg.id
+                          ? "Running Readiness..."
+                          : "Review and submit application"}
+                      </span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         ))}
-      </div>
+        </div>
+      )}
 
       {/* Multi-Tab Interactive Package Workspace Modal */}
       {previewPackage && (
@@ -418,7 +592,7 @@ export const ApplicationPackagesView: React.FC = () => {
                               <span className="text-accent-secondary">{diff.section_name}</span>
                               <span className="uppercase text-content-muted">{diff.change_type}</span>
                             </div>
-                            <p className="text-content-secondary">{diff.rationale}</p>
+                            <p className="text-content-secondary">{diff.explanation || diff.rationale}</p>
                           </div>
                         )
                       )}
@@ -560,6 +734,16 @@ export const ApplicationPackagesView: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Week 4 Phase 5: Per-Job Application Preview & Explicit Confirmation Modal */}
+      {activeWorkflowModal && (
+        <ApplicationPreviewModal
+          workflowState={activeWorkflowModal}
+          onClose={() => setActiveWorkflowModal(null)}
+          onStateUpdated={handleWorkflowModalStateUpdated}
+          onOpenStatusBoard={() => setViewMode("status_board")}
+        />
       )}
     </div>
   );

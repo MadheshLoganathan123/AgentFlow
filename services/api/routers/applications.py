@@ -28,6 +28,7 @@ from packages.db.repositories.checkpoint_repo import CheckpointRepository
 from packages.db.repositories.job_repo import JobRepository
 from packages.db.repositories.package_repo import ApplicationPackageRepository
 from packages.db.repositories.profile_repo import ProfileRepository
+from packages.db.repositories.user_repo import UserRepository
 from packages.db.session import get_async_session
 from services.api.services.application_adapters import default_application_adapter_registry
 from services.api.services.readiness_service import ApplicationReadinessService
@@ -227,6 +228,28 @@ def _preview_to_payload(preview: ApplicationPreview) -> Dict[str, Any]:
         "confirmation_prompt": preview.confirmation_prompt,
         "handoff_instructions": preview.handoff_instructions,
     }
+
+
+async def _ensure_user_persisted(
+    user_id: str, candidate: CandidateProfile, session: AsyncSession
+) -> None:
+    """
+    Ensure `users.id` exists for inline/demo candidate profiles so Foreign Keys
+    on `applications`, `workflow_checkpoints`, and `audit_events` are satisfied.
+    """
+    user_repo = UserRepository(session)
+    existing = await user_repo.get_by_id(user_id)
+    if existing:
+        return
+    fallback_email = candidate.email or f"{user_id}@demo.agentflow.local"
+    by_email = await user_repo.get_by_email(fallback_email)
+    if by_email:
+        fallback_email = f"{user_id}_{len(fallback_email)}@demo.agentflow.local"
+    await user_repo.create(
+        email=fallback_email,
+        full_name=candidate.full_name or "Candidate",
+        user_id=user_id,
+    )
 
 
 async def _ensure_job_persisted(job: JobListing, session: AsyncSession) -> str:
@@ -485,6 +508,8 @@ async def prepare_application(
     in `ready_for_review` (when zero blockers exist) or `draft` (when blockers exist).
     """
     candidate, job, ctx = await _resolve_candidate_and_job(request, session)
+    if request.candidate_profile is not None:
+        await _ensure_user_persisted(request.user_id, candidate, session)
     persisted_job_id = await _ensure_job_persisted(job, session)
     if job.id != persisted_job_id:
         job = job.model_copy(update={"id": persisted_job_id})
@@ -688,6 +713,8 @@ async def start_assisted_application_workflow(
     checkpoint, `AgentRunModel` telemetry, and `AuditEventModel`.
     """
     candidate, job, ctx = await _resolve_candidate_and_job(request, session)
+    if request.candidate_profile is not None:
+        await _ensure_user_persisted(request.user_id, candidate, session)
     persisted_job_id = await _ensure_job_persisted(job, session)
     if job.id != persisted_job_id:
         job = job.model_copy(update={"id": persisted_job_id})
