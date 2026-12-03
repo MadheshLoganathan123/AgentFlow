@@ -223,9 +223,11 @@ async def test_tavily_adapter_surfaces_upstream_http_errors():
         request=httpx.Request("POST", "https://api.tavily.com/search"),
     )
 
-    with patch("httpx.AsyncClient.post", new_callable=AsyncMock, return_value=fake_response):
-        with pytest.raises(RuntimeError, match="HTTP 401"):
-            await adapter.fetch_raw_jobs(query="engineer")
+    with (
+        patch("httpx.AsyncClient.post", new_callable=AsyncMock, return_value=fake_response),
+        pytest.raises(RuntimeError, match="HTTP 401"),
+    ):
+        await adapter.fetch_raw_jobs(query="engineer")
 
 
 # ---------------------------------------------------------------------------

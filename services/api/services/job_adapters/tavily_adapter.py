@@ -2,7 +2,7 @@ import hashlib
 import html
 import logging
 import re
-from typing import Any, List, Optional
+from typing import List, Optional
 from urllib.parse import ParseResult, urlparse
 
 import httpx
@@ -124,10 +124,7 @@ class TavilyJobSourceAdapter(BaseJobSourceAdapter):
         path_parts = [part for part in parsed_url.path.split("/") if part]
 
         if host_parts[-2:] in (["greenhouse", "io"], ["lever", "co"], ["ashbyhq", "com"]):
-            if path_parts:
-                company = path_parts[0]
-            else:
-                company = host_parts[0]
+            company = path_parts[0] if path_parts else host_parts[0]
         else:
             company_parts = [part for part in host_parts if part not in {"jobs", "careers", "boards", "apply"}]
             company = company_parts[0] if company_parts else host_parts[0]

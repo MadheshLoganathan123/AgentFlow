@@ -1,10 +1,10 @@
 from typing import Dict, List, Optional
 
+from services.api.config import settings
 from services.api.services.job_adapters.base import BaseJobSourceAdapter
 from services.api.services.job_adapters.greenhouse_adapter import GreenhouseJobSourceAdapter
 from services.api.services.job_adapters.mock_adapter import MockJobSourceAdapter
 from services.api.services.job_adapters.remoteok_adapter import RemoteOKJobSourceAdapter
-from services.api.config import settings
 from services.api.services.job_adapters.tavily_adapter import TavilyJobSourceAdapter
 
 
