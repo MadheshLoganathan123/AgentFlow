@@ -1,9 +1,13 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from packages.db.session import ASYNC_DATABASE_URL, init_db
 from services.api.config import settings
 from services.api.routers import (
     applications,
+    audit,
     discovery,
     documents,
     emails,
@@ -16,6 +20,14 @@ from services.api.routers import (
 )
 
 
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    """Auto-initialize SQLite schema in local dev without Docker Postgres."""
+    if settings.environment != "testing" and "sqlite" in ASYNC_DATABASE_URL:
+        await init_db()
+    yield
+
+
 def create_app() -> FastAPI:
     """Application factory for AgentFlow Backend API."""
     app = FastAPI(
@@ -25,7 +37,8 @@ def create_app() -> FastAPI:
             "approval gates, verifiable evidence grounding, and LangGraph workflow orchestration."
         ),
         version="0.1.0",
-        debug=settings.debug
+        debug=settings.debug,
+        lifespan=_lifespan,
     )
 
     # CORS configuration
@@ -48,6 +61,7 @@ def create_app() -> FastAPI:
     app.include_router(interviews.router)
     app.include_router(packages.router)
     app.include_router(applications.router)
+    app.include_router(audit.router)
 
     @app.get("/", tags=["Root"])
     async def root():

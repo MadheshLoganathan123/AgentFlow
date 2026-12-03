@@ -1127,3 +1127,64 @@ export const applicationsApi = {
       }
     ),
 };
+
+// ─── Audit Telemetry & User Notifications API (Week 4 Phase 6) ──────────────
+
+export interface AgentRunRecord {
+  id: string;
+  workflow_id: string;
+  agent_name: string;
+  model_name: string;
+  prompt_version: string;
+  model_version: string;
+  input_hash?: string | null;
+  output_payload: Record<string, any>;
+  tool_calls: Array<Record<string, any>>;
+  tokens_used: number;
+  duration_ms: number;
+  status: string;
+  created_at?: string | null;
+}
+
+export interface AuditEventRecord {
+  id: string;
+  user_id: string;
+  workflow_id?: string | null;
+  event_type: string;
+  actor: string;
+  details: Record<string, any>;
+  created_at?: string | null;
+}
+
+export interface NotificationItem {
+  id: string;
+  severity: "success" | "info" | "warning" | "error";
+  category: string;
+  title: string;
+  message: string;
+  application_id?: string | null;
+  job_id?: string | null;
+  destination_domain?: string | null;
+  action_url?: string | null;
+  action_tab: "onboarding" | "matches" | "packages" | "interview" | "audit";
+  created_at?: string | null;
+}
+
+export const auditApi = {
+  listRuns: (userId: string, workflowId?: string) => {
+    const qs = new URLSearchParams({ user_id: userId });
+    if (workflowId) qs.set("workflow_id", workflowId);
+    return request<AgentRunRecord[]>(`/api/v1/audit/runs?${qs.toString()}`);
+  },
+
+  listEvents: (userId: string, eventType?: string) => {
+    const qs = new URLSearchParams({ user_id: userId });
+    if (eventType) qs.set("event_type", eventType);
+    return request<AuditEventRecord[]>(`/api/v1/audit/events?${qs.toString()}`);
+  },
+
+  listNotifications: (userId: string) =>
+    request<NotificationItem[]>(
+      `/api/v1/audit/notifications?user_id=${encodeURIComponent(userId)}`
+    ),
+};

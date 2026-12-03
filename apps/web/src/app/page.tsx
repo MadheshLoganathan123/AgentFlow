@@ -9,6 +9,7 @@ import { JobMatchesView } from "@/components/JobMatchesView";
 import { ApplicationPackagesView } from "@/components/ApplicationPackagesView";
 import { InterviewPrepView } from "@/components/InterviewPrepView";
 import { AuditRunsView } from "@/components/AuditRunsView";
+import { NotificationCenter } from "@/components/NotificationCenter";
 import { FileSearch, Sparkles } from "lucide-react";
 
 export default function Home() {
@@ -24,6 +25,9 @@ export default function Home() {
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
         {/* Compact Hero Banner */}
         <DashboardHero />
+
+        {/* Live User Notification Center (handoffs, blockers, confirmations, submissions) */}
+        <NotificationCenter userId="usr_demo_01" onNavigateTab={setActiveTab} />
 
         {/* Tab 1: Profile & Onboarding Workspace */}
         {activeTab === "onboarding" && (
@@ -78,7 +82,9 @@ export default function Home() {
         {activeTab === "interview" && <InterviewPrepView />}
 
         {/* Tab 5: Audit & Runs Telemetry */}
-        {activeTab === "audit" && <AuditRunsView />}
+        {activeTab === "audit" && (
+          <AuditRunsView onOpenApplications={() => setActiveTab("packages")} />
+        )}
       </main>
     </div>
   );
