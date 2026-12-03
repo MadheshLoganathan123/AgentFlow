@@ -58,7 +58,7 @@ export const RoadmapWidget: React.FC = () => {
         <div className="flex items-center space-x-2">
           <Layers className="w-4 h-4 text-accent-primary" />
           <h4 className="text-xs font-bold uppercase tracking-wider text-content-primary">
-            Week 1 Implementation Roadmap
+            Core Pipeline Architecture
           </h4>
         </div>
         <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-accent-emerald/10 text-accent-emerald border border-accent-emerald/20">
@@ -99,7 +99,7 @@ export const RoadmapWidget: React.FC = () => {
               </div>
               <div>
                 <p className="font-semibold text-content-primary leading-tight">
-                  Phase {phase.number}: {phase.title}
+                  Stage {phase.number}: {phase.title}
                 </p>
                 <p className="text-[11px] text-content-secondary mt-0.5">
                   {phase.scope}
@@ -117,7 +117,7 @@ export const RoadmapWidget: React.FC = () => {
         <div className="flex items-start space-x-2 text-[11px] text-content-secondary leading-snug">
           <Sparkles className="w-3.5 h-3.5 text-accent-purple flex-shrink-0 mt-0.5" />
           <span>
-            <strong className="text-content-primary">End-of-week demo ready:</strong> Full pipeline from resume ingest to evidence review and human approval resumption verified.
+            <strong className="text-content-primary">Pipeline verified:</strong> Full flow from resume ingestion to evidence review and human approval resumption is active.
           </span>
         </div>
       </div>

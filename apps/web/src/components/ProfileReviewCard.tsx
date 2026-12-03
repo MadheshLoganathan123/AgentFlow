@@ -373,7 +373,7 @@ export const ProfileReviewCard: React.FC<ProfileReviewCardProps> = ({
       ) : (
         <div className="p-4 bg-accent-emerald/10 text-accent-emerald rounded-xl text-center text-xs font-semibold border border-accent-emerald/25 flex items-center justify-center space-x-2">
           <CheckCircle className="w-4 h-4 text-accent-emerald" />
-          <span>Profile confirmed! Ready for Week 2 Job Ingestion, Matching & Recommendations.</span>
+          <span>Profile confirmed! Ready for Job Discovery, Matching & Recommendations.</span>
         </div>
       )}
     </div>

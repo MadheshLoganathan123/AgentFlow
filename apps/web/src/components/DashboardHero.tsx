@@ -12,7 +12,7 @@ export const DashboardHero: React.FC = () => {
           {/* Metadata Badges */}
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-app-cardSecondary text-content-secondary border border-border-subtle">
-              6 Phases Integrated
+              Multi-Agent Pipeline
             </span>
             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-app-cardSecondary text-content-secondary border border-border-subtle">
               100% Open Source Stack
