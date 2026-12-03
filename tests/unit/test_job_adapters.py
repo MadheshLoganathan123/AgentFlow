@@ -13,6 +13,7 @@ from services.api.services.job_adapters import (
     JobIngestionService,
     MockJobSourceAdapter,
     RemoteOKJobSourceAdapter,
+    TavilyJobSourceAdapter,
 )
 
 
@@ -165,6 +166,69 @@ async def test_remoteok_adapter_parsing():
 
 
 # ---------------------------------------------------------------------------
+# Tavily Adapter Tests
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_tavily_adapter_maps_web_results_to_job_payloads():
+    adapter = TavilyJobSourceAdapter(api_key="test-key")
+    fake_response = httpx.Response(
+        200,
+        json={
+            "results": [
+                {
+                    "title": "Senior Backend Engineer",
+                    "url": "https://jobs.lever.co/contoso/123",
+                    "content": "Build backend services.",
+                    "raw_content": "Location: Remote. Build APIs with Python.",
+                    "score": 0.92,
+                    "published_date": "2026-11-18",
+                }
+            ]
+        },
+        request=httpx.Request("POST", "https://api.tavily.com/search"),
+    )
+
+    with patch("httpx.AsyncClient.post", new_callable=AsyncMock, return_value=fake_response) as post:
+        jobs = await adapter.fetch_raw_jobs(query="backend engineer", location="Remote", limit=5)
+
+    assert len(jobs) == 1
+    job = jobs[0]
+    assert job.source_name == "tavily"
+    assert job.organization == "Contoso"
+    assert job.title == "Senior Backend Engineer"
+    assert job.location_raw == "Remote"
+    assert job.destination_url == "https://jobs.lever.co/contoso/123"
+    assert "Python" in job.description_raw
+    request_payload = post.await_args.kwargs["json"]
+    assert request_payload["api_key"] == "test-key"
+    assert request_payload["max_results"] == 5
+
+
+@pytest.mark.asyncio
+async def test_tavily_adapter_requires_a_configured_key():
+    adapter = TavilyJobSourceAdapter(api_key="")
+
+    assert await adapter.is_available() is False
+    with pytest.raises(RuntimeError, match="TAVILY_API_KEY"):
+        await adapter.fetch_raw_jobs(query="engineer")
+
+
+@pytest.mark.asyncio
+async def test_tavily_adapter_surfaces_upstream_http_errors():
+    adapter = TavilyJobSourceAdapter(api_key="test-key")
+    fake_response = httpx.Response(
+        401,
+        request=httpx.Request("POST", "https://api.tavily.com/search"),
+    )
+
+    with patch("httpx.AsyncClient.post", new_callable=AsyncMock, return_value=fake_response):
+        with pytest.raises(RuntimeError, match="HTTP 401"):
+            await adapter.fetch_raw_jobs(query="engineer")
+
+
+# ---------------------------------------------------------------------------
 # Registry & Ingestion Service Tests
 # ---------------------------------------------------------------------------
 
@@ -179,6 +243,15 @@ def test_job_adapter_registry():
     mock = registry.get("mock_adapter")
     assert mock is not None
     assert mock.source_name == "mock_adapter"
+
+
+def test_job_adapter_registry_registers_tavily_when_configured(monkeypatch):
+    from services.api.config import settings
+
+    monkeypatch.setattr(settings, "environment", "development")
+    monkeypatch.setattr(settings, "tavily_api_key", "test-key")
+
+    assert JobAdapterRegistry().get("tavily") is not None
 
 
 @pytest.mark.asyncio

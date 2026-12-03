@@ -13,6 +13,7 @@ from services.api.services.job_adapters.registry import (
     default_adapter_registry,
 )
 from services.api.services.job_adapters.remoteok_adapter import RemoteOKJobSourceAdapter
+from services.api.services.job_adapters.tavily_adapter import TavilyJobSourceAdapter
 
 __all__ = [
     "BaseJobSourceAdapter",
@@ -20,6 +21,7 @@ __all__ = [
     "MOCK_JOB_FIXTURES",
     "GreenhouseJobSourceAdapter",
     "RemoteOKJobSourceAdapter",
+    "TavilyJobSourceAdapter",
     "JobAdapterRegistry",
     "default_adapter_registry",
     "JobIngestionService",

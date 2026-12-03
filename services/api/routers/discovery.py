@@ -81,6 +81,13 @@ class MatchSummaryItem(BaseModel):
     location: str
     work_mode: str
     seniority: str
+    source_name: Optional[str] = None
+    source_url: Optional[str] = None
+    destination_url: Optional[str] = None
+    description_text: Optional[str] = None
+    posted_at: Optional[str] = None
+    salary_min: Optional[int] = None
+    salary_max: Optional[int] = None
     composite_score: float
     recommendation: str
     strengths: List[str]
@@ -231,6 +238,13 @@ async def get_ranked_matches(workflow_id: str):
                 location=job.get("location", ""),
                 work_mode=job.get("work_mode", ""),
                 seniority=job.get("seniority", ""),
+                source_name=job.get("source_name"),
+                source_url=job.get("source_url"),
+                destination_url=job.get("destination_url"),
+                description_text=job.get("description_text"),
+                posted_at=job.get("posted_at"),
+                salary_min=job.get("salary_min"),
+                salary_max=job.get("salary_max"),
                 composite_score=expl.get("composite_score", 0.0),
                 recommendation=expl.get("recommendation", ""),
                 strengths=expl.get("strengths", []),
@@ -318,6 +332,13 @@ async def get_shortlisted_matches(workflow_id: str):
                     location=job.get("location", ""),
                     work_mode=job.get("work_mode", ""),
                     seniority=job.get("seniority", ""),
+                    source_name=job.get("source_name"),
+                    source_url=job.get("source_url"),
+                    destination_url=job.get("destination_url"),
+                    description_text=job.get("description_text"),
+                    posted_at=job.get("posted_at"),
+                    salary_min=job.get("salary_min"),
+                    salary_max=job.get("salary_max"),
                     composite_score=expl.get("composite_score", 0.0),
                     recommendation=expl.get("recommendation", ""),
                     strengths=expl.get("strengths", []),

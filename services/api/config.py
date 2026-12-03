@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     hf_model_name: str = "Qwen/Qwen2.5-1.5B-Instruct"
     hf_embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
 
+    # Tavily web search configuration
+    tavily_api_key: Optional[str] = None
+
 
 settings = Settings()
 

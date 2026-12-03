@@ -4,6 +4,8 @@ from services.api.services.job_adapters.base import BaseJobSourceAdapter
 from services.api.services.job_adapters.greenhouse_adapter import GreenhouseJobSourceAdapter
 from services.api.services.job_adapters.mock_adapter import MockJobSourceAdapter
 from services.api.services.job_adapters.remoteok_adapter import RemoteOKJobSourceAdapter
+from services.api.config import settings
+from services.api.services.job_adapters.tavily_adapter import TavilyJobSourceAdapter
 
 
 class JobAdapterRegistry:
@@ -25,6 +27,8 @@ class JobAdapterRegistry:
         self.register(mock)
         self.register(greenhouse)
         self.register(remoteok)
+        if settings.tavily_api_key and settings.environment != "testing":
+            self.register(TavilyJobSourceAdapter())
 
     def register(self, adapter: BaseJobSourceAdapter) -> None:
         """Register an adapter under its unique source_name."""

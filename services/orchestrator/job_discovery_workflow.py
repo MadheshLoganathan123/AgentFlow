@@ -80,7 +80,16 @@ def node_job_discovery(state: AgentFlowWorkflowState) -> Dict[str, Any]:
 
         query = state.get("discovery_query")
         location = state.get("discovery_location")
-        sources = None  # all active sources
+        from services.api.config import settings
+
+        if settings.environment == "testing":
+            sources = ["mock_adapter"]
+        else:
+            sources = [
+                source_name
+                for source_name in default_adapter_registry.list_source_names()
+                if source_name != "mock_adapter"
+            ]
         limit_per_source = state.get("discovery_limit") or 15
 
         async def _ingest():
@@ -105,10 +114,14 @@ def node_job_discovery(state: AgentFlowWorkflowState) -> Dict[str, Any]:
             summary = asyncio.run(_ingest())
 
         raw_payloads = [p.model_dump(mode="json") for p in summary.jobs]
+        errors.extend(
+            f"{source_name} job search failed: {message}"
+            for source_name, message in summary.source_errors.items()
+        )
         trail.append({
             "stage": "job_discovery",
-            "message": f"Ingested {len(raw_payloads)} raw postings from {len(summary.sources_queried)} sources",
-            "sources_queried": summary.sources_queried,
+            "message": f"Ingested {len(raw_payloads)} raw postings from {len(summary.source_counts)} sources",
+            "source_counts": summary.source_counts,
         })
     except Exception as exc:  # pragma: no cover
         errors.append(f"job_discovery failed: {exc!s}")

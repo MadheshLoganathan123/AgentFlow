@@ -43,6 +43,7 @@ services:
       - HF_TOKEN=${HF_TOKEN:-}
       - HF_MODEL_NAME=${HF_MODEL_NAME:-Qwen/Qwen2.5-1.5B-Instruct}
       - EMBEDDING_PROVIDER=${EMBEDDING_PROVIDER:-tfidf}
+      - TAVILY_API_KEY=${TAVILY_API_KEY:-}
     volumes:
       - ./services/api:/app/services/api
       - ./services/orchestrator:/app/services/orchestrator

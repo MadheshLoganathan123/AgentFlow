@@ -40,6 +40,7 @@ type WorkflowPhase =
 
 interface FilterState {
   query: string;
+  location: string;
   workMode: string;
   seniority: string;
   minSalary: string;
@@ -125,6 +126,9 @@ const MatchCard: React.FC<{
       : match.composite_score >= 45
       ? "text-accent-amber"
       : "text-content-muted";
+  const postingUrl = [match.destination_url, match.source_url].find(
+    (url) => url && /^https?:\/\//i.test(url)
+  );
 
   if (isDismissed) return null;
 
@@ -190,6 +194,46 @@ const MatchCard: React.FC<{
           <span className="text-[9px] text-content-muted uppercase tracking-wide">score</span>
         </div>
       </div>
+      {(match.description_text || match.source_url) && (
+        <div className="space-y-2 border-t border-border-subtle pt-3">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] text-content-muted">
+            {match.source_url && (
+              <span>
+                Source:{" "}
+                {match.source_url.replace(/^https?:\/\/(www\.)?/i, "").split("/")[0]}
+              </span>
+            )}
+            {(match.salary_min || match.salary_max) && (
+              <span>
+                Salary:{" "}
+                {[match.salary_min, match.salary_max]
+                  .filter((amount): amount is number => amount !== undefined)
+                  .map((amount) => `$${amount.toLocaleString()}`)
+                  .join(" – ")}
+              </span>
+            )}
+            {match.posted_at && <span>Source date: {match.posted_at.slice(0, 10)}</span>}
+            {postingUrl && (
+              <a
+                href={postingUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-accent-primary hover:underline"
+              >
+                View original posting
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
+          </div>
+          {match.description_text && (
+            <p className="text-xs leading-relaxed text-content-secondary">
+              {match.description_text.length > 900
+                ? `${match.description_text.slice(0, 900).trimEnd()}…`
+                : match.description_text}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Strengths + Gaps */}
       {(match.strengths.length > 0 || match.gaps.length > 0) && (
@@ -296,9 +340,11 @@ const MatchCard: React.FC<{
 const DiscoveryLauncher: React.FC<{
   onLaunch: (filters: FilterState) => void;
   isLoading: boolean;
-}> = ({ onLaunch, isLoading }) => {
+  isEnabled: boolean;
+}> = ({ onLaunch, isLoading, isEnabled }) => {
   const [filters, setFilters] = useState<FilterState>({
     query: "",
+    location: "",
     workMode: "all",
     seniority: "all",
     minSalary: "",
@@ -331,6 +377,17 @@ const DiscoveryLauncher: React.FC<{
             value={filters.query}
             onChange={(e) => set("query", e.target.value)}
             placeholder="Role, skill, or company keyword…"
+            className="w-full text-xs pl-9 pr-3 py-2 bg-app-cardSecondary border border-border-default rounded-lg text-content-primary placeholder:text-content-muted focus:outline-none focus:border-border-active focus:ring-1 focus:ring-accent-primary"
+          />
+        </div>
+
+        <div className="relative">
+          <MapPin className="w-3.5 h-3.5 text-content-muted absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={filters.location}
+            onChange={(e) => set("location", e.target.value)}
+            placeholder="Location (e.g. Remote)"
             className="w-full text-xs pl-9 pr-3 py-2 bg-app-cardSecondary border border-border-default rounded-lg text-content-primary placeholder:text-content-muted focus:outline-none focus:border-border-active focus:ring-1 focus:ring-accent-primary"
           />
         </div>
@@ -385,7 +442,7 @@ const DiscoveryLauncher: React.FC<{
 
         <button
           onClick={() => onLaunch(filters)}
-          disabled={isLoading}
+          disabled={isLoading || !isEnabled}
           className="flex items-center gap-2 px-4 py-2 rounded-lg bg-accent-primary hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold transition shadow-dark-sm whitespace-nowrap"
         >
           {isLoading ? (
@@ -393,9 +450,14 @@ const DiscoveryLauncher: React.FC<{
           ) : (
             <Zap className="w-3.5 h-3.5" />
           )}
-          {isLoading ? "Discovering…" : "Run Discovery"}
+          {isLoading ? "Discovering…" : isEnabled ? "Run Discovery" : "Confirm Profile First"}
         </button>
       </div>
+      {!isEnabled && (
+        <p className="text-[11px] text-content-muted">
+          Upload and confirm your profile in the Onboarding tab before searching.
+        </p>
+      )}
     </div>
   );
 };
@@ -481,7 +543,9 @@ const ShortlistConfirmBanner: React.FC<{
 
 // ─── Main JobMatchesView ──────────────────────────────────────────────────────
 
-export const JobMatchesView: React.FC = () => {
+export const JobMatchesView: React.FC<{
+  candidateProfile?: Record<string, unknown>;
+}> = ({ candidateProfile }) => {
   const [phase, setPhase] = useState<WorkflowPhase>("idle");
   const [workflowId, setWorkflowId] = useState<string | null>(null);
   const [matches, setMatches] = useState<MatchSummaryItem[]>([]);
@@ -494,6 +558,15 @@ export const JobMatchesView: React.FC = () => {
   const [localFilter, setLocalFilter] = useState("");
 
   const handleLaunch = useCallback(async (filters: FilterState) => {
+    if (!candidateProfile) return;
+    const profileTitles = candidateProfile.target_job_titles;
+    const profileQuery = Array.isArray(profileTitles)
+      ? profileTitles.find((title): title is string => typeof title === "string")
+      : undefined;
+    const profileLocation =
+      typeof candidateProfile.primary_location === "string"
+        ? candidateProfile.primary_location
+        : undefined;
     setPhase("launching");
     setError(null);
     setMatches([]);
@@ -509,7 +582,9 @@ export const JobMatchesView: React.FC = () => {
       const statusRes = await discoveryApi.start({
         workflow_id: wfId,
         user_id: "usr_dashboard_01",
-        discovery_query: filters.query || undefined,
+        extracted_profile: candidateProfile,
+        discovery_query: filters.query || profileQuery,
+        discovery_location: filters.location || profileLocation,
         discovery_work_mode: filters.workMode !== "all" ? filters.workMode : undefined,
         discovery_seniority: filters.seniority !== "all" ? filters.seniority : undefined,
         discovery_min_salary: filters.minSalary ? parseInt(filters.minSalary) : undefined,
@@ -521,6 +596,11 @@ export const JobMatchesView: React.FC = () => {
 
       const matchList = await discoveryApi.matches(wfId);
       setMatches(matchList);
+      setError(
+        statusRes.errors.length > 0
+          ? `Some job sources could not be searched: ${statusRes.errors.join("; ")}`
+          : null
+      );
       setPhase("paused_at_gate");
       setStatusMsg(
         `${matchList.length} ranked matches ready for review — select your shortlist`
@@ -531,7 +611,7 @@ export const JobMatchesView: React.FC = () => {
       setPhase("idle");
       setStatusMsg("");
     }
-  }, []);
+  }, [candidateProfile]);
 
   const toggleShortlist = useCallback((jobId: string) => {
     setShortlisted((p) => ({ ...p, [jobId]: !p[jobId] }));
@@ -600,6 +680,7 @@ export const JobMatchesView: React.FC = () => {
       <DiscoveryLauncher
         onLaunch={handleLaunch}
         isLoading={phase === "launching"}
+        isEnabled={Boolean(candidateProfile)}
       />
 
       {/* Error state */}
@@ -610,7 +691,7 @@ export const JobMatchesView: React.FC = () => {
             <span className="font-semibold text-accent-rose">Error: </span>
             {error}
             <span className="text-content-muted ml-1">
-              (Ensure the AgentFlow API is running on port 8000)
+              (Check the API and configured search providers, then retry.)
             </span>
           </div>
           <button onClick={() => setError(null)}>

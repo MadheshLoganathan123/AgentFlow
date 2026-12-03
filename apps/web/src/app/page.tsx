@@ -73,7 +73,11 @@ export default function Home() {
         )}
 
         {/* Tab 2: Job Matches & Explainable Fit */}
-        {activeTab === "matches" && <JobMatchesView />}
+        {activeTab === "matches" && (
+          <JobMatchesView
+            candidateProfile={isCompleted ? extractedData?.profile : undefined}
+          />
+        )}
 
         {/* Tab 3: Application Packages & Readiness */}
         {activeTab === "packages" && <ApplicationPackagesView />}

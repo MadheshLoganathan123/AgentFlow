@@ -91,6 +91,13 @@ export interface MatchSummaryItem {
   location: string;
   work_mode: string;
   seniority: string;
+  source_name?: string;
+  source_url?: string;
+  destination_url?: string;
+  description_text?: string;
+  posted_at?: string;
+  salary_min?: number;
+  salary_max?: number;
   composite_score: number;
   recommendation: string;
   strengths: string[];

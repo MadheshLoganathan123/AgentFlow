@@ -11,12 +11,15 @@ Covers:
   7. Edge cases: empty payloads, missing profile, duplicate shortlisting
 """
 import uuid
+from types import SimpleNamespace
 from typing import Any, Dict, List
+from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
 
 from packages.contracts.base import utc_now
+from packages.contracts.job import RawJobPayload
 from packages.contracts.profile import (
     CandidateProfile,
     SkillItem,
@@ -185,6 +188,47 @@ def test_node_job_discovery_empty_state():
     assert out["current_stage"] == "job_normalization_dedup"
     # Errors may appear from live adapter failures — that's acceptable in test env
     assert isinstance(out["raw_job_payloads"], list)
+
+
+def test_node_job_discovery_preserves_live_ingestion_results():
+    job = RawJobPayload(
+        source_name="tavily",
+        source_job_id="posting-1",
+        source_url="https://jobs.example.com/1",
+        destination_url="https://jobs.example.com/1",
+        title="Backend Engineer",
+        organization="Example",
+        description_raw="Build backend services.",
+    )
+    summary = SimpleNamespace(
+        jobs=[job],
+        source_counts={"tavily": 1},
+        source_errors={},
+    )
+
+    class StubIngestionService:
+        def __init__(self, _registry):
+            pass
+
+        async def ingest_jobs(self, **_kwargs):
+            return summary
+
+    with patch(
+        "services.api.services.job_adapters.JobIngestionService",
+        StubIngestionService,
+    ):
+        out = node_job_discovery({
+            "workflow_id": "wf_live_ingestion",
+            "user_id": "usr_live_ingestion",
+            "raw_job_payloads": [],
+            "audit_trail": [],
+            "errors": [],
+            "discovery_limit": 5,
+        })
+
+    assert len(out["raw_job_payloads"]) == 1
+    assert out["raw_job_payloads"][0]["source_name"] == "tavily"
+    assert out["audit_trail"][-1]["source_counts"] == {"tavily": 1}
 
 
 def test_node_normalization_dedup(
@@ -553,6 +597,8 @@ def test_api_get_ranked_matches(
     for m in matches:
         assert m["title"]
         assert m["organization"]
+        assert m["source_url"]
+        assert m["description_text"]
         assert m["recommendation"] in {"strong_match", "potential_match", "gap_heavy", "not_recommended"}
 
 

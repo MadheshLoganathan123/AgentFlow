@@ -54,6 +54,11 @@ npm run dev
 ```
 Dashboard will be accessible at: `http://localhost:3000`
 
+To include Tavily web results in job discovery, set `TAVILY_API_KEY` in the
+repository-root `.env` file and restart the API. Keep this key server-side;
+do not expose it through a `NEXT_PUBLIC_*` variable. Without a Tavily key,
+discovery continues to use the configured public job feeds.
+
 ### 7. Run Everything via Docker Compose
 ```bash
 docker compose up --build
