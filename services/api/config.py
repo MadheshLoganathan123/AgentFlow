@@ -22,13 +22,17 @@ class Settings(BaseSettings):
     max_upload_size_mb: int = 15
     local_storage_path: str = "./uploads"
 
-    # Open Source Lightweight Provider Configuration (Hugging Face / CPU-Friendly Deterministic Engine)
-    llm_provider: str = "huggingface"
-    llm_model_name: str = "open_source_extractor:v1"
+    # Open Source Lightweight Provider Configuration (Groq Open-Weight Llama + Deterministic Fallback)
+    llm_provider: str = "groq"
+    llm_model_name: str = "llama-3.3-70b-versatile"
     embedding_model_name: str = "tfidf_local"
     embedding_provider: str = "tfidf"
 
-    # Hugging Face Configuration
+    # Groq API Configuration
+    groq_api_key: Optional[str] = None
+    groq_model_name: str = "llama-3.3-70b-versatile"
+
+    # Legacy Hugging Face Configuration (kept for backwards-compatibility with existing mocks)
     hf_token: Optional[str] = None
     hf_model_name: str = "Qwen/Qwen2.5-1.5B-Instruct"
     hf_embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"

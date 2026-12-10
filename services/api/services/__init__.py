@@ -8,6 +8,7 @@ from services.api.services.application_adapters import (
 from services.api.services.cover_letter_service import CoverLetterAndQuestionService
 from services.api.services.email_writer import EmailWriterService
 from services.api.services.extractor import ResumeExtractorService
+from services.api.services.groq_client import GroqClient
 from services.api.services.huggingface_client import HuggingFaceClient
 from services.api.services.interview_coach import InterviewCoachService
 from services.api.services.job_adapters import (
@@ -30,6 +31,7 @@ from services.api.services.web_research import WebResearchTool
 
 __all__ = [
     "ResumeExtractorService",
+    "GroqClient",
     "HuggingFaceClient",
     "JobNormalizerService",
     "MatchRankingService",

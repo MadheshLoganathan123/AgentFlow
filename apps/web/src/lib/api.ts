@@ -124,9 +124,20 @@ export interface SavedJobResponse {
   updated_at?: string;
 }
 
+export interface DiscoveryProvidersResponse {
+  llm_provider: string;
+  llm_model: string;
+  groq_configured: boolean;
+  tavily_configured: boolean;
+  active_job_sources: string[];
+}
+
 // ─── Discovery Workflow API ───────────────────────────────────────────────────
 
 export const discoveryApi = {
+  providers: () =>
+    request<DiscoveryProvidersResponse>("/api/v1/discovery/providers"),
+
   start: (body: {
     workflow_id?: string;
     user_id: string;

@@ -13,7 +13,7 @@ from packages.contracts.application import (
 from packages.contracts.base import EvidenceReference
 from packages.contracts.job import JobListing
 from packages.contracts.profile import CandidateProfile
-from services.api.services.huggingface_client import HuggingFaceClient
+from services.api.services.groq_client import GroqClient
 
 logger = logging.getLogger("agentflow.tailoring")
 
@@ -29,8 +29,9 @@ class ResumeTailoringService:
       - Emits unsupported claim warnings if target role demands unverified qualifications.
     """
 
-    def __init__(self, hf_client: Optional[HuggingFaceClient] = None):
-        self.hf_client = hf_client or HuggingFaceClient()
+    def __init__(self, llm_client: Optional[Any] = None, hf_client: Optional[Any] = None):
+        self.llm_client = llm_client or hf_client or GroqClient()
+        self.hf_client = self.llm_client
 
     async def tailor_resume(
         self,

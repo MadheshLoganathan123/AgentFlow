@@ -1,3 +1,6 @@
+import json
+from unittest.mock import AsyncMock, patch
+
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
@@ -9,8 +12,18 @@ from packages.db.base import Base
 from packages.db.repositories.interview_repo import InterviewRepository
 from packages.db.repositories.user_repo import UserRepository
 from packages.db.session import get_async_session
+from services.api.config import settings
 from services.api.main import app
+from services.api.services.huggingface_client import HuggingFaceClient
 from services.api.services.interview_coach import InterviewCoachService
+
+
+@pytest.fixture(autouse=True)
+def disable_live_huggingface_calls(monkeypatch):
+    """Keep unit tests independent from local Hugging Face credentials."""
+    monkeypatch.setattr(settings, "hf_token", None)
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    monkeypatch.delenv("HUGGINGFACEHUB_API_TOKEN", raising=False)
 
 
 @pytest_asyncio.fixture
@@ -80,6 +93,67 @@ async def test_generate_interview_plan_seniority_calibration():
     staff_sys = next(q for q in staff_plan.questions if q.category == "system_design")
     assert junior_sys.question != staff_sys.question
     assert "multi-tenant" in staff_sys.question.lower() or "durable" in staff_sys.question.lower()
+
+
+@pytest.mark.asyncio
+async def test_generate_interview_plan_uses_huggingface_questions():
+    """Use valid Hugging Face questions while retaining the four deterministic categories."""
+    categories = ["technical", "system_design", "behavioral", "company_specific"]
+    generated_questions = [
+        {
+            "category": category,
+            "question": f"HF-generated {category} interview question?",
+            "recommended_framing": "technical_breakdown" if category in categories[:2] else "STAR",
+            "rubric_points": ["First evaluation criterion", "Second evaluation criterion"],
+        }
+        for category in categories
+    ]
+    hf_client = HuggingFaceClient(token="hf_test_token")
+    coach = InterviewCoachService(hf_client=hf_client)
+
+    with patch.object(
+        hf_client,
+        "generate_text",
+        new_callable=AsyncMock,
+        return_value=json.dumps(generated_questions),
+    ) as generate_text:
+        plan = await coach.generate_interview_plan(
+            company_name="Example Company",
+            role_title="Backend Engineer",
+            seniority="senior",
+            skills_required=["Python", "PostgreSQL"],
+        )
+
+    generate_text.assert_awaited_once()
+    assert {question.category for question in plan.questions} == set(categories)
+    for category in categories:
+        question = next(q for q in plan.questions if q.category == category)
+        assert question.question == f"HF-generated {category} interview question?"
+        assert question.id.startswith("q_hf_")
+
+
+@pytest.mark.asyncio
+async def test_invalid_huggingface_questions_fall_back():
+    """Malformed model output is ignored in favor of deterministic questions."""
+    hf_client = HuggingFaceClient(token="hf_test_token")
+    coach = InterviewCoachService(hf_client=hf_client)
+
+    with patch.object(
+        hf_client,
+        "generate_text",
+        new_callable=AsyncMock,
+        return_value='[{"category": [], "question": "invalid"}]',
+    ):
+        questions = await coach._generate_questions_with_huggingface(
+            company_name="Example Company",
+            role_title="Backend Engineer",
+            seniority="senior",
+            skills=["Python"],
+            tech_stack_observations=[],
+            culture_and_values=[],
+        )
+
+    assert questions is None
 
 
 def test_mock_answer_evaluation_strong_vs_weak():

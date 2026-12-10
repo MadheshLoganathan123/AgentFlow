@@ -73,6 +73,8 @@ def node_job_discovery(state: AgentFlowWorkflowState) -> Dict[str, Any]:
 
     # Live ingestion path
     try:
+        from services.api.config import settings
+        from services.api.services.groq_client import GroqClient
         from services.api.services.job_adapters import (
             JobIngestionService,
             default_adapter_registry,
@@ -80,7 +82,9 @@ def node_job_discovery(state: AgentFlowWorkflowState) -> Dict[str, Any]:
 
         query = state.get("discovery_query")
         location = state.get("discovery_location")
-        from services.api.config import settings
+        profile = state.get("extracted_profile") or {}
+        if not location and isinstance(profile, dict):
+            location = profile.get("primary_location") or None
 
         if settings.environment == "testing":
             sources = ["mock_adapter"]
@@ -94,12 +98,59 @@ def node_job_discovery(state: AgentFlowWorkflowState) -> Dict[str, Any]:
 
         async def _ingest():
             svc = JobIngestionService(default_adapter_registry)
-            return await svc.ingest_jobs(
-                query=query,
-                location=location,
-                sources=sources,
-                limit_per_source=limit_per_source,
-            )
+            groq_client = GroqClient()
+            generated_queries: List[str] = []
+            if profile:
+                generated_queries = await groq_client.generate_job_search_queries(
+                    profile,
+                    max_queries=3,
+                )
+
+            queries_to_run: List[Optional[str]] = []
+            if query and str(query).strip():
+                queries_to_run.append(str(query).strip())
+            for gq in generated_queries:
+                if gq and gq not in queries_to_run:
+                    queries_to_run.append(gq)
+            if not queries_to_run:
+                queries_to_run = [None]
+
+            all_jobs: List[Any] = []
+            seen_urls: set = set()
+            merged_counts: Dict[str, int] = {}
+            merged_errors: Dict[str, str] = {}
+
+            for idx, q_text in enumerate(queries_to_run[:3]):
+                run_sources = (
+                    sources
+                    if idx == 0
+                    else (["tavily"] if "tavily" in sources else [])
+                )
+                if not run_sources:
+                    continue
+                summary = await svc.ingest_jobs(
+                    query=q_text,
+                    location=location,
+                    sources=run_sources,
+                    limit_per_source=limit_per_source,
+                )
+                for job_item in summary.jobs:
+                    url_key = str(getattr(job_item, "source_url", "") or "").strip()
+                    dedup_key = url_key or f"{job_item.title}::{job_item.organization}".lower()
+                    if dedup_key not in seen_urls:
+                        seen_urls.add(dedup_key)
+                        all_jobs.append(job_item)
+                for src, cnt in summary.source_counts.items():
+                    merged_counts[src] = merged_counts.get(src, 0) + cnt
+                for src, err_msg in summary.source_errors.items():
+                    merged_errors[src] = err_msg
+
+            return {
+                "jobs": all_jobs,
+                "source_counts": merged_counts,
+                "source_errors": merged_errors,
+                "queries": [q for q in queries_to_run[:3] if q],
+            }
 
         try:
             loop = asyncio.get_event_loop()
@@ -107,21 +158,25 @@ def node_job_discovery(state: AgentFlowWorkflowState) -> Dict[str, Any]:
                 import concurrent.futures
                 with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
                     future = pool.submit(asyncio.run, _ingest())
-                    summary = future.result(timeout=30)
+                    ingest_result = future.result(timeout=45)
             else:
-                summary = loop.run_until_complete(_ingest())
+                ingest_result = loop.run_until_complete(_ingest())
         except RuntimeError:
-            summary = asyncio.run(_ingest())
+            ingest_result = asyncio.run(_ingest())
 
-        raw_payloads = [p.model_dump(mode="json") for p in summary.jobs]
+        raw_payloads = [p.model_dump(mode="json") for p in ingest_result["jobs"]]
+        source_counts = ingest_result["source_counts"]
+        source_errors = ingest_result["source_errors"]
+        used_queries = ingest_result["queries"]
         errors.extend(
             f"{source_name} job search failed: {message}"
-            for source_name, message in summary.source_errors.items()
+            for source_name, message in source_errors.items()
         )
         trail.append({
             "stage": "job_discovery",
-            "message": f"Ingested {len(raw_payloads)} raw postings from {len(summary.source_counts)} sources",
-            "source_counts": summary.source_counts,
+            "message": f"Ingested {len(raw_payloads)} raw postings from {len(source_counts)} sources",
+            "source_counts": source_counts,
+            "generated_queries": used_queries,
         })
     except Exception as exc:  # pragma: no cover
         errors.append(f"job_discovery failed: {exc!s}")

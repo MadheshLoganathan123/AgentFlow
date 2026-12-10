@@ -16,6 +16,7 @@ export default function Home() {
   const [activeTab, setActiveTab] = useState<TabKey>("onboarding");
   const [extractedData, setExtractedData] = useState<any>(null);
   const [isCompleted, setIsCompleted] = useState(false);
+  const [autoDiscoverNonce, setAutoDiscoverNonce] = useState(0);
 
   return (
     <div className="min-h-screen flex flex-col bg-app-bg text-content-primary">
@@ -48,7 +49,16 @@ export default function Home() {
                 <ProfileReviewCard
                   workflowId={extractedData.workflow_id}
                   initialProfile={extractedData.profile}
-                  onConfirmed={() => setIsCompleted(true)}
+                  onConfirmed={(confirmedProfile) => {
+                    if (confirmedProfile) {
+                      setExtractedData((prev: any) =>
+                        prev ? { ...prev, profile: confirmedProfile } : prev
+                      );
+                    }
+                    setIsCompleted(true);
+                    setAutoDiscoverNonce((n) => n + 1);
+                    setActiveTab("matches");
+                  }}
                 />
               ) : (
                 /* Empty state */
@@ -76,6 +86,7 @@ export default function Home() {
         {activeTab === "matches" && (
           <JobMatchesView
             candidateProfile={isCompleted ? extractedData?.profile : undefined}
+            autoDiscoverTrigger={autoDiscoverNonce}
           />
         )}
 

@@ -1,13 +1,11 @@
 "use client";
 
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useEffect, useRef } from "react";
 import {
-  Search,
   Filter,
   Zap,
   MapPin,
   Building,
-  DollarSign,
   Clock,
   CheckCircle,
   AlertCircle,
@@ -26,8 +24,14 @@ import {
   ListChecks,
   RefreshCw,
   SlidersHorizontal,
+  Globe,
+  Cpu,
 } from "lucide-react";
-import { discoveryApi, MatchSummaryItem } from "@/lib/api";
+import {
+  discoveryApi,
+  DiscoveryProvidersResponse,
+  MatchSummaryItem,
+} from "@/lib/api";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -37,18 +41,6 @@ type WorkflowPhase =
   | "paused_at_gate"
   | "confirming"
   | "confirmed";
-
-interface FilterState {
-  query: string;
-  location: string;
-  workMode: string;
-  seniority: string;
-  minSalary: string;
-  maxSalary: string;
-}
-
-const WORK_MODES = ["all", "remote", "hybrid", "onsite"];
-const SENIORITIES = ["all", "entry", "mid", "senior", "lead", "principal"];
 
 const RECOMMENDATION_META: Record<
   string,
@@ -335,127 +327,106 @@ const MatchCard: React.FC<{
   );
 };
 
-// ─── Discovery Launcher Panel ─────────────────────────────────────────────────
+// ─── Automated Discovery Header ───────────────────────────────────────────────
 
-const DiscoveryLauncher: React.FC<{
-  onLaunch: (filters: FilterState) => void;
+const AutoDiscoveryHeader: React.FC<{
+  candidateProfile?: Record<string, unknown>;
+  providers: DiscoveryProvidersResponse | null;
+  onRerun: () => void;
   isLoading: boolean;
-  isEnabled: boolean;
-}> = ({ onLaunch, isLoading, isEnabled }) => {
-  const [filters, setFilters] = useState<FilterState>({
-    query: "",
-    location: "",
-    workMode: "all",
-    seniority: "all",
-    minSalary: "",
-    maxSalary: "",
-  });
-
-  const set = (k: keyof FilterState, v: string) =>
-    setFilters((p) => ({ ...p, [k]: v }));
+}> = ({ candidateProfile, providers, onRerun, isLoading }) => {
+  const targetTitles = Array.isArray(candidateProfile?.target_job_titles)
+    ? candidateProfile.target_job_titles.filter((t): t is string => typeof t === "string")
+    : [];
+  const primaryLocation =
+    typeof candidateProfile?.primary_location === "string"
+      ? candidateProfile.primary_location
+      : null;
+  const skillNames = Array.isArray(candidateProfile?.skills)
+    ? candidateProfile.skills
+        .slice(0, 5)
+        .map((s: any) => (typeof s === "string" ? s : s?.name))
+        .filter(Boolean)
+    : [];
 
   return (
-    <div className="bg-app-card rounded-xl border border-border-default p-4 shadow-dark-sm space-y-4">
-      {/* Title row */}
-      <div className="flex items-center gap-2">
-        <Zap className="w-4 h-4 text-accent-primary" />
-        <h3 className="text-sm font-bold text-content-primary">
-          Discover & Rank Jobs
-        </h3>
-        <span className="ml-auto text-[10px] text-content-muted border border-border-subtle rounded-full px-2 py-0.5">
-          Powered by LangGraph
-        </span>
+    <div className="bg-app-card rounded-xl border border-border-default p-4 shadow-dark-sm space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <Zap className="w-4 h-4 text-accent-primary" />
+          <h3 className="text-sm font-bold text-content-primary">
+            Automated Live Web Job Discovery
+          </h3>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-full border ${
+              providers?.groq_configured
+                ? "text-accent-emerald bg-accent-emerald/10 border-accent-emerald/30"
+                : "text-content-muted bg-app-cardSecondary border-border-subtle"
+            }`}
+          >
+            <Cpu className="w-3 h-3" />
+            Groq {providers?.llm_model ? `(${providers.llm_model})` : "LLM"}
+          </span>
+
+          <span
+            className={`inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-full border ${
+              providers?.tavily_configured
+                ? "text-accent-primary bg-accent-primary/10 border-accent-primary/30"
+                : "text-content-muted bg-app-cardSecondary border-border-subtle"
+            }`}
+          >
+            <Globe className="w-3 h-3" />
+            Tavily Web Search
+          </span>
+
+          <button
+            onClick={onRerun}
+            disabled={isLoading || !candidateProfile}
+            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-accent-primary hover:bg-blue-600 disabled:opacity-50 text-white text-xs font-semibold transition shadow-dark-sm"
+          >
+            {isLoading ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <RefreshCw className="w-3.5 h-3.5" />
+            )}
+            {isLoading
+              ? "Searching Web…"
+              : candidateProfile
+              ? "Re-run Auto-Discovery"
+              : "Confirm Profile First"}
+          </button>
+        </div>
       </div>
 
-      {/* Filters row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        {/* Search */}
-        <div className="sm:col-span-2 relative">
-          <Search className="w-3.5 h-3.5 text-content-muted absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={filters.query}
-            onChange={(e) => set("query", e.target.value)}
-            placeholder="Role, skill, or company keyword…"
-            className="w-full text-xs pl-9 pr-3 py-2 bg-app-cardSecondary border border-border-default rounded-lg text-content-primary placeholder:text-content-muted focus:outline-none focus:border-border-active focus:ring-1 focus:ring-accent-primary"
-          />
-        </div>
-
-        <div className="relative">
-          <MapPin className="w-3.5 h-3.5 text-content-muted absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={filters.location}
-            onChange={(e) => set("location", e.target.value)}
-            placeholder="Location (e.g. Remote)"
-            className="w-full text-xs pl-9 pr-3 py-2 bg-app-cardSecondary border border-border-default rounded-lg text-content-primary placeholder:text-content-muted focus:outline-none focus:border-border-active focus:ring-1 focus:ring-accent-primary"
-          />
-        </div>
-
-        {/* Work mode */}
-        <select
-          value={filters.workMode}
-          onChange={(e) => set("workMode", e.target.value)}
-          className="text-xs px-3 py-2 bg-app-cardSecondary border border-border-default rounded-lg text-content-primary focus:outline-none focus:border-border-active capitalize"
-        >
-          {WORK_MODES.map((m) => (
-            <option key={m} value={m} className="bg-app-card">
-              {m === "all" ? "Any Work Mode" : m.charAt(0).toUpperCase() + m.slice(1)}
-            </option>
-          ))}
-        </select>
-
-        {/* Seniority */}
-        <select
-          value={filters.seniority}
-          onChange={(e) => set("seniority", e.target.value)}
-          className="text-xs px-3 py-2 bg-app-cardSecondary border border-border-default rounded-lg text-content-primary focus:outline-none focus:border-border-active capitalize"
-        >
-          {SENIORITIES.map((s) => (
-            <option key={s} value={s} className="bg-app-card">
-              {s === "all" ? "Any Seniority" : s.charAt(0).toUpperCase() + s.slice(1)}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {/* Salary range + Launch button */}
-      <div className="flex flex-col sm:flex-row items-center gap-3">
-        <div className="flex items-center gap-2 flex-1">
-          <DollarSign className="w-3.5 h-3.5 text-content-muted flex-shrink-0" />
-          <input
-            type="number"
-            value={filters.minSalary}
-            onChange={(e) => set("minSalary", e.target.value)}
-            placeholder="Min salary"
-            className="w-full text-xs px-3 py-2 bg-app-cardSecondary border border-border-default rounded-lg text-content-primary placeholder:text-content-muted focus:outline-none focus:border-border-active"
-          />
-          <span className="text-content-muted text-xs">–</span>
-          <input
-            type="number"
-            value={filters.maxSalary}
-            onChange={(e) => set("maxSalary", e.target.value)}
-            placeholder="Max salary"
-            className="w-full text-xs px-3 py-2 bg-app-cardSecondary border border-border-default rounded-lg text-content-primary placeholder:text-content-muted focus:outline-none focus:border-border-active"
-          />
-        </div>
-
-        <button
-          onClick={() => onLaunch(filters)}
-          disabled={isLoading || !isEnabled}
-          className="flex items-center gap-2 px-4 py-2 rounded-lg bg-accent-primary hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold transition shadow-dark-sm whitespace-nowrap"
-        >
-          {isLoading ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-          ) : (
-            <Zap className="w-3.5 h-3.5" />
+      {candidateProfile ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-content-secondary pt-1 border-t border-border-subtle/60">
+          <span className="text-content-muted">Matching automatically from confirmed profile:</span>
+          {targetTitles.length > 0 && (
+            <span className="px-2 py-0.5 rounded bg-app-cardSecondary border border-border-subtle text-content-primary font-medium">
+              {targetTitles.slice(0, 2).join(" / ")}
+            </span>
           )}
-          {isLoading ? "Discovering…" : isEnabled ? "Run Discovery" : "Confirm Profile First"}
-        </button>
-      </div>
-      {!isEnabled && (
+          {primaryLocation && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-app-cardSecondary border border-border-subtle text-content-primary">
+              <MapPin className="w-3 h-3 text-accent-primary" />
+              {primaryLocation}
+            </span>
+          )}
+          {skillNames.map((sk) => (
+            <span
+              key={sk}
+              className="px-2 py-0.5 rounded bg-accent-primary/10 border border-accent-primary/20 text-accent-primary text-[11px]"
+            >
+              {sk}
+            </span>
+          ))}
+        </div>
+      ) : (
         <p className="text-[11px] text-content-muted">
-          Upload and confirm your profile in the Onboarding tab before searching.
+          Upload and click <span className="text-content-primary font-semibold">Confirm Extracted Facts &amp; Proceed to Job Discovery</span> in the Resume Onboarding tab to automatically discover open roles via Groq + Tavily.
         </p>
       )}
     </div>
@@ -545,7 +516,8 @@ const ShortlistConfirmBanner: React.FC<{
 
 export const JobMatchesView: React.FC<{
   candidateProfile?: Record<string, unknown>;
-}> = ({ candidateProfile }) => {
+  autoDiscoverTrigger?: number;
+}> = ({ candidateProfile, autoDiscoverTrigger = 0 }) => {
   const [phase, setPhase] = useState<WorkflowPhase>("idle");
   const [workflowId, setWorkflowId] = useState<string | null>(null);
   const [matches, setMatches] = useState<MatchSummaryItem[]>([]);
@@ -553,11 +525,26 @@ export const JobMatchesView: React.FC<{
   const [dismissed, setDismissed] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string>("");
+  const [providers, setProviders] = useState<DiscoveryProvidersResponse | null>(null);
 
   // Client-side filter state (applied on top of backend matches)
   const [localFilter, setLocalFilter] = useState("");
+  const lastTriggerRef = useRef<number>(0);
 
-  const handleLaunch = useCallback(async (filters: FilterState) => {
+  useEffect(() => {
+    let active = true;
+    discoveryApi
+      .providers()
+      .then((res) => {
+        if (active) setProviders(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleAutoDiscover = useCallback(async () => {
     if (!candidateProfile) return;
     const profileTitles = candidateProfile.target_job_titles;
     const profileQuery = Array.isArray(profileTitles)
@@ -567,32 +554,33 @@ export const JobMatchesView: React.FC<{
       typeof candidateProfile.primary_location === "string"
         ? candidateProfile.primary_location
         : undefined;
+    const workModes = candidateProfile.work_modes;
+    const profileWorkMode = Array.isArray(workModes)
+      ? workModes.find((wm): wm is string => typeof wm === "string")
+      : undefined;
+
     setPhase("launching");
     setError(null);
     setMatches([]);
     setShortlisted({});
     setDismissed({});
-    setStatusMsg("Launching job discovery workflow…");
+    setStatusMsg("Synthesizing Groq search queries & querying Tavily web jobs…");
 
     try {
       const wfId = `wf_ui_${Date.now()}`;
       setWorkflowId(wfId);
 
-      setStatusMsg("Ingesting and normalizing job postings…");
       const statusRes = await discoveryApi.start({
         workflow_id: wfId,
         user_id: "usr_dashboard_01",
         extracted_profile: candidateProfile,
-        discovery_query: filters.query || profileQuery,
-        discovery_location: filters.location || profileLocation,
-        discovery_work_mode: filters.workMode !== "all" ? filters.workMode : undefined,
-        discovery_seniority: filters.seniority !== "all" ? filters.seniority : undefined,
-        discovery_min_salary: filters.minSalary ? parseInt(filters.minSalary) : undefined,
-        discovery_max_salary: filters.maxSalary ? parseInt(filters.maxSalary) : undefined,
+        discovery_query: profileQuery,
+        discovery_location: profileLocation,
+        discovery_work_mode: profileWorkMode,
         discovery_limit: 20,
       });
 
-      setStatusMsg(`Scoring ${statusRes.total_normalized_jobs} jobs…`);
+      setStatusMsg(`Scoring ${statusRes.total_normalized_jobs} discovered jobs…`);
 
       const matchList = await discoveryApi.matches(wfId);
       setMatches(matchList);
@@ -612,6 +600,22 @@ export const JobMatchesView: React.FC<{
       setStatusMsg("");
     }
   }, [candidateProfile]);
+
+  useEffect(() => {
+    if (!candidateProfile) return;
+    if (autoDiscoverTrigger > 0 && lastTriggerRef.current !== autoDiscoverTrigger) {
+      lastTriggerRef.current = autoDiscoverTrigger;
+      void handleAutoDiscover();
+    } else if (
+      autoDiscoverTrigger === 0 &&
+      lastTriggerRef.current === 0 &&
+      phase === "idle" &&
+      matches.length === 0
+    ) {
+      lastTriggerRef.current = -1;
+      void handleAutoDiscover();
+    }
+  }, [candidateProfile, autoDiscoverTrigger, phase, matches.length, handleAutoDiscover]);
 
   const toggleShortlist = useCallback((jobId: string) => {
     setShortlisted((p) => ({ ...p, [jobId]: !p[jobId] }));
@@ -676,11 +680,12 @@ export const JobMatchesView: React.FC<{
 
   return (
     <div className="space-y-5">
-      {/* Discovery launcher */}
-      <DiscoveryLauncher
-        onLaunch={handleLaunch}
+      {/* Automated discovery header */}
+      <AutoDiscoveryHeader
+        candidateProfile={candidateProfile}
+        providers={providers}
+        onRerun={handleAutoDiscover}
         isLoading={phase === "launching"}
-        isEnabled={Boolean(candidateProfile)}
       />
 
       {/* Error state */}
@@ -770,10 +775,9 @@ export const JobMatchesView: React.FC<{
               No Matches Yet
             </p>
             <p className="text-xs max-w-sm mx-auto leading-relaxed">
-              Configure your discovery filters above and click{" "}
-              <span className="text-accent-primary font-semibold">Run Discovery</span> to
-              launch the LangGraph workflow. Jobs will be ingested, normalized, and
-              scored against your profile automatically.
+              {candidateProfile
+                ? "Click Re-run Auto-Discovery above to fetch and rank open postings with Groq + Tavily."
+                : "Confirm your extracted resume profile in the Resume Onboarding tab to trigger automatic Groq + Tavily web job discovery."}
             </p>
             <div className="pt-2 flex items-center justify-center gap-2 text-[11px] text-content-muted">
               <Sparkles className="w-3.5 h-3.5 text-accent-purple" />

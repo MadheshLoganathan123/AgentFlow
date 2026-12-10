@@ -1,5 +1,5 @@
 import logging
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from packages.contracts.base import EvidenceReference
 from packages.contracts.email import (
@@ -10,7 +10,7 @@ from packages.contracts.email import (
 )
 from packages.contracts.job import JobListing
 from packages.contracts.profile import CandidateProfile
-from services.api.services.huggingface_client import HuggingFaceClient
+from services.api.services.groq_client import GroqClient
 from services.api.services.policy_reviewer import PolicyReviewerService
 
 logger = logging.getLogger("agentflow.email_writer")
@@ -29,10 +29,12 @@ class EmailWriterService:
 
     def __init__(
         self,
-        hf_client: Optional[HuggingFaceClient] = None,
+        llm_client: Optional[Any] = None,
         policy_reviewer: Optional[PolicyReviewerService] = None,
+        hf_client: Optional[Any] = None,
     ):
-        self.hf_client = hf_client or HuggingFaceClient()
+        self.llm_client = llm_client or hf_client or GroqClient()
+        self.hf_client = self.llm_client
         self.policy_reviewer = policy_reviewer or PolicyReviewerService()
 
     async def generate_draft(

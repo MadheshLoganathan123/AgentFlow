@@ -19,6 +19,7 @@ from packages.contracts.profile import (
     WorkModePreference,
 )
 from services.api.config import settings
+from services.api.services.groq_client import GroqClient
 from services.api.services.huggingface_client import HuggingFaceClient
 
 logger = logging.getLogger("agentflow.extractor")
@@ -119,21 +120,31 @@ class ResumeExtractorService:
         user_id: str = "default-user",
         extra_fields: Optional[Dict[str, Any]] = None,
         use_ai: bool = True,
-        hf_client: Optional[HuggingFaceClient] = None,
+        hf_client: Optional[Any] = None,
+        llm_client: Optional[Any] = None,
     ) -> CandidateProfile:
         """
         Asynchronously parse raw resume text into a structured CandidateProfile.
-        Attempts lightweight open-source AI model extraction via Hugging Face when configured,
-        fusing with deterministic evidence verification to ensure evidence grounding.
-        Seamlessly falls back to local deterministic parsing if offline, unconfigured, or rate-limited.
+        Uses Groq open-weight LLM extraction when configured, fusing with
+        deterministic evidence verification to ensure zero hallucination.
+        Seamlessly falls back to local deterministic parsing if offline or unconfigured.
         """
         ai_data = None
+        ai_provider_tag: Optional[str] = None
         if use_ai:
-            client = hf_client or HuggingFaceClient()
+            client = llm_client or hf_client or GroqClient()
             if client.is_configured:
                 ai_data = await client.extract_structured_resume(raw_text)
+                if ai_data:
+                    if isinstance(client, HuggingFaceClient):
+                        ai_provider_tag = f"hf_{client.model}"
+                    else:
+                        ai_provider_tag = f"groq_{client.model}"
 
-        return cls.parse_profile(raw_text, user_id=user_id, extra_fields=extra_fields, ai_data=ai_data)
+        profile = cls.parse_profile(raw_text, user_id=user_id, extra_fields=extra_fields, ai_data=ai_data)
+        if ai_provider_tag:
+            profile.model_version = ai_provider_tag
+        return profile
 
     @classmethod
     def parse_profile(
@@ -268,7 +279,9 @@ class ResumeExtractorService:
                 )
             )
 
-        model_version = f"hf_{settings.hf_model_name}" if ai_data else "deterministic_extractor:v1"
+        model_version = (
+            f"groq_{settings.groq_model_name}" if ai_data else "deterministic_extractor:v1"
+        )
 
         return CandidateProfile(
             user_id=user_id,

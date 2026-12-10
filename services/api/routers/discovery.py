@@ -123,9 +123,42 @@ class ShortlistConfirmedResponse(BaseModel):
     audit_trail_length: int
 
 
+class DiscoveryProvidersResponse(BaseModel):
+    llm_provider: str
+    llm_model: str
+    groq_configured: bool
+    tavily_configured: bool
+    active_job_sources: List[str]
+
+
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
+
+
+@router.get("/providers", response_model=DiscoveryProvidersResponse)
+async def get_discovery_providers():
+    """Return non-secret status for LLM and web job search providers."""
+    from services.api.config import settings
+    from services.api.services.groq_client import GroqClient
+    from services.api.services.job_adapters import default_adapter_registry
+
+    groq_client = GroqClient()
+    active_sources = [
+        name
+        for name in default_adapter_registry.list_source_names()
+        if name != "mock_adapter"
+    ]
+    return DiscoveryProvidersResponse(
+        llm_provider=settings.llm_provider,
+        llm_model=settings.groq_model_name
+        if settings.llm_provider == "groq"
+        else settings.llm_model_name,
+        groq_configured=groq_client.is_configured,
+        tavily_configured=bool(settings.tavily_api_key) and settings.environment != "testing",
+        active_job_sources=active_sources,
+    )
+
 
 @router.post("/start", response_model=DiscoveryStatusResponse, status_code=status.HTTP_202_ACCEPTED)
 async def start_discovery_workflow(payload: DiscoveryStartRequest):

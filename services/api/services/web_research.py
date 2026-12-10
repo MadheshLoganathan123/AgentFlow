@@ -321,8 +321,70 @@ class WebResearchTool:
         },
     }
 
-    def __init__(self, repository: Optional[ResearchSourceRepository] = None):
+    def __init__(
+        self,
+        repository: Optional[ResearchSourceRepository] = None,
+        tavily_api_key: Optional[str] = None,
+        groq_client: Optional[Any] = None,
+    ):
+        from services.api.config import settings
+
         self.repository = repository
+        if tavily_api_key is not None:
+            self.tavily_api_key = tavily_api_key
+        elif settings.environment != "testing" and settings.tavily_api_key:
+            self.tavily_api_key = settings.tavily_api_key
+        else:
+            self.tavily_api_key = None
+        self._groq_client = groq_client
+
+    async def _fetch_tavily_company_sources(
+        self,
+        company_name: str,
+        role_title: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Query Tavily Search API for live company engineering & culture pages."""
+        if not self.tavily_api_key:
+            return []
+        import httpx
+
+        query = f'"{company_name}" engineering blog tech stack careers {role_title or ""}'.strip()
+        payload = {
+            "api_key": self.tavily_api_key,
+            "query": query,
+            "search_depth": "basic",
+            "max_results": 6,
+            "include_answer": False,
+        }
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                res = await client.post("https://api.tavily.com/search", json=payload)
+            if res.status_code != 200:
+                return []
+            results = res.json().get("results", []) or []
+        except Exception:
+            return []
+
+        live_sources: List[Dict[str, Any]] = []
+        for r in results:
+            url = str(r.get("url") or "").strip()
+            if not url:
+                continue
+            excerpt = str(r.get("content") or r.get("snippet") or "").strip()
+            if not excerpt:
+                continue
+            domain = self.extract_domain(url)
+            category = self.categorize_source(url, domain)
+            live_sources.append({
+                "title": str(r.get("title") or f"{company_name} Reference"),
+                "url": url,
+                "domain": domain,
+                "category": category,
+                "excerpt": excerpt[:600],
+                "is_company_specific": category != "general_advice",
+                "reliability": float(r.get("score") or 0.85),
+            })
+        return live_sources
 
     @classmethod
     def extract_domain(cls, url: str) -> str:
@@ -543,6 +605,15 @@ class WebResearchTool:
             ]
 
         # Convert raw sources into verified ResearchSource objects with content hashes
+        if self.tavily_api_key:
+            live_sources = await self._fetch_tavily_company_sources(company_name, role_title)
+            if live_sources:
+                existing_urls = {s["url"] for s in raw_sources}
+                for ls in live_sources:
+                    if ls["url"] not in existing_urls:
+                        raw_sources.insert(0, ls)
+                        existing_urls.add(ls["url"])
+
         verified_sources: List[ResearchSource] = []
         company_specific_sources: List[ResearchSource] = []
         general_advice_sources: List[ResearchSource] = []
@@ -599,6 +670,26 @@ class WebResearchTool:
                 company_specific_sources.append(source_obj)
             else:
                 general_advice_sources.append(source_obj)
+
+        # If live Tavily company sources were verified, synthesize grounded insights via Groq
+        if self.tavily_api_key and company_specific_sources:
+            from services.api.services.groq_client import GroqClient
+
+            groq = self._groq_client or GroqClient()
+            if getattr(groq, "is_configured", False):
+                excerpts = [s.content_excerpt for s in company_specific_sources[:6]]
+                insights = await groq.extract_company_insights(
+                    company_name=company_name,
+                    role_title=role_title,
+                    source_excerpts=excerpts,
+                )
+                if insights:
+                    if insights.get("tech_stack"):
+                        tech_stack = list(dict.fromkeys(insights["tech_stack"] + tech_stack))[:8]
+                    if insights.get("culture"):
+                        culture = list(dict.fromkeys(insights["culture"] + culture))[:6]
+                    if insights.get("milestones"):
+                        milestones = list(dict.fromkeys(insights["milestones"] + milestones))[:6]
 
         # Generate targeted interview topics based on company & role
         interview_topics: List[str] = [

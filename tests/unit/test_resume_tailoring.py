@@ -1,3 +1,5 @@
+from unittest.mock import AsyncMock
+
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
@@ -24,8 +26,18 @@ from packages.db.base import Base
 from packages.db.repositories.job_repo import JobRepository
 from packages.db.repositories.package_repo import ApplicationPackageRepository
 from packages.db.repositories.user_repo import UserRepository
+from services.api.config import settings
 from services.api.main import app
+from services.api.services.huggingface_client import HuggingFaceClient
 from services.api.services.tailoring import ResumeTailoringService
+
+
+@pytest.fixture(autouse=True)
+def disable_live_huggingface_calls(monkeypatch):
+    """Keep unit tests independent from local Hugging Face credentials."""
+    monkeypatch.setattr(settings, "hf_token", None)
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    monkeypatch.delenv("HUGGINGFACEHUB_API_TOKEN", raising=False)
 
 
 @pytest.fixture
@@ -165,6 +177,23 @@ async def test_tailor_resume_grounding_and_structure(
     # Check that education matches verified profile
     institutions = [edu["institution"] for edu in tailored.education_entries]
     assert institutions == ["UC Berkeley"]
+
+
+@pytest.mark.asyncio
+async def test_application_package_tailored_summary_uses_huggingface(
+    sample_candidate: CandidateProfile, sample_job: JobListing
+):
+    """The application-package tailoring flow uses Hugging Face when configured."""
+    hf_client = HuggingFaceClient(token="hf_test_token")
+    hf_client.generate_text = AsyncMock(
+        return_value="Senior engineer with six years of experience building Python services."
+    )
+    service = ResumeTailoringService(hf_client=hf_client)
+
+    tailored = await service.tailor_resume(candidate=sample_candidate, job=sample_job)
+
+    hf_client.generate_text.assert_awaited_once()
+    assert tailored.professional_summary.startswith("Senior engineer")
 
 
 @pytest.mark.asyncio

@@ -17,7 +17,7 @@ import {
 interface ProfileReviewCardProps {
   workflowId: string;
   initialProfile: any;
-  onConfirmed: () => void;
+  onConfirmed: (confirmedProfile: any) => void;
 }
 
 export const ProfileReviewCard: React.FC<ProfileReviewCardProps> = ({
@@ -63,15 +63,19 @@ export const ProfileReviewCard: React.FC<ProfileReviewCardProps> = ({
         const updated = await response.json();
         setProfile(updated);
         setConfirmed(true);
-        onConfirmed();
+        onConfirmed(updated);
       } else {
+        const mergedProfile = { ...profile, ...payload.confirmed_fields };
+        setProfile(mergedProfile);
         setConfirmed(true);
-        onConfirmed();
+        onConfirmed(mergedProfile);
       }
     } catch (e) {
       console.warn("Direct confirmation fallback:", e);
+      const mergedProfile = { ...profile, ...payload.confirmed_fields };
+      setProfile(mergedProfile);
       setConfirmed(true);
-      onConfirmed();
+      onConfirmed(mergedProfile);
     } finally {
       setIsSubmitting(false);
     }
