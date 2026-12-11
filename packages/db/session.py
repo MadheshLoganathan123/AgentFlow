@@ -8,6 +8,14 @@ from sqlalchemy.pool import StaticPool
 
 from packages.db.base import Base
 
+if os.getenv("ENVIRONMENT") != "testing":
+    try:
+        from dotenv import load_dotenv
+
+        load_dotenv()
+    except Exception:
+        pass
+
 # Database URLs from environment or sensible development defaults
 DATABASE_URL_DEFAULT = "postgresql+asyncpg://agentflow:agentflow_dev_password@localhost:5432/agentflow"
 DATABASE_URL_SYNC_DEFAULT = "postgresql+psycopg2://agentflow:agentflow_dev_password@localhost:5432/agentflow"
@@ -36,6 +44,7 @@ else:
 
 def _create_async_engine_safe():
     """Create async engine, gracefully handling missing native drivers in test envs."""
+    global ASYNC_DATABASE_URL
     try:
         return create_async_engine(ASYNC_DATABASE_URL, **async_kwargs)
     except Exception as exc:  # pragma: no cover
@@ -43,6 +52,7 @@ def _create_async_engine_safe():
             raise
         # Fallback to sqlite for test environments where pg drivers are absent
         fallback_url = "sqlite+aiosqlite:///:memory:"
+        ASYNC_DATABASE_URL = fallback_url
         fallback_kwargs = {
             "echo": False,
             "future": True,
@@ -60,12 +70,14 @@ def _create_async_engine_safe():
 
 def _create_sync_engine_safe():
     """Create sync engine, gracefully handling missing native drivers in test envs."""
+    global SYNC_DATABASE_URL
     try:
         return create_engine(SYNC_DATABASE_URL, **sync_kwargs)
     except Exception as exc:  # pragma: no cover
         if "sqlite" in SYNC_DATABASE_URL:
             raise
         fallback_url = "sqlite:///:memory:"
+        SYNC_DATABASE_URL = fallback_url
         fallback_kwargs = {
             "echo": False,
             "connect_args": {"check_same_thread": False},
@@ -104,6 +116,14 @@ async def get_async_session() -> AsyncGenerator[AsyncSession, None]:
     async with AsyncSessionLocal() as session:
         try:
             yield session
+            trans = session.get_transaction()
+            if trans is not None and trans.is_active:
+                await session.commit()
+            elif session.in_transaction():
+                await session.rollback()
+        except Exception:
+            await session.rollback()
+            raise
         finally:
             await session.close()
 
@@ -118,7 +138,9 @@ def get_sync_session():
 
 
 async def init_db():
-    """Create all tables in the configured database (useful for test environments)."""
+    """Create all tables in the configured database (useful for test/local SQLite envs)."""
+    import packages.db.models  # noqa: F401
+
     async with async_engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
 

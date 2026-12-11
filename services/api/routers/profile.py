@@ -81,7 +81,7 @@ async def upload_resume(
                 work_authorization=profile.work_authorization,
                 notice_period_days=profile.notice_period_days,
                 raw_resume_text=extracted_text,
-                structured_data=profile.model_dump(),
+                structured_data=profile.model_dump(mode="json"),
             )
             # Store evidence references in database
             for skill in profile.skills:
@@ -97,6 +97,7 @@ async def upload_resume(
                         is_user_confirmed=skill.evidence.is_user_confirmed,
                     )
         except Exception:
+            await session.rollback()
             # Fall back to in-memory store cleanly if DB connection is unavailable in local testing
             pass
 
@@ -171,10 +172,10 @@ async def update_profile(
             await repo.confirm_profile(
                 profile_id=profile_id,
                 user_id=user_id,
-                updated_fields=updated_data.model_dump(),
+                updated_fields=updated_data.model_dump(mode="json"),
             )
         except Exception:
-            pass
+            await session.rollback()
 
     return updated_data
 
@@ -212,6 +213,6 @@ async def confirm_profile(
                 updated_fields=payload.confirmed_fields,
             )
         except Exception:
-            pass
+            await session.rollback()
 
     return profile

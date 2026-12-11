@@ -22,15 +22,15 @@ class Settings(BaseSettings):
     max_upload_size_mb: int = 15
     local_storage_path: str = "./uploads"
 
-    # Open Source Lightweight Provider Configuration (Groq Open-Weight Llama + Deterministic Fallback)
+    # Open Source Lightweight Provider Configuration (Groq Open-Weight Model + Deterministic Fallback)
     llm_provider: str = "groq"
-    llm_model_name: str = "llama-3.3-70b-versatile"
+    llm_model_name: str = "qwen/qwen3.8-27b"
     embedding_model_name: str = "tfidf_local"
     embedding_provider: str = "tfidf"
 
     # Groq API Configuration
     groq_api_key: Optional[str] = None
-    groq_model_name: str = "llama-3.3-70b-versatile"
+    groq_model_name: str = "qwen/qwen3.8-27b"
 
     # Legacy Hugging Face Configuration (kept for backwards-compatibility with existing mocks)
     hf_token: Optional[str] = None

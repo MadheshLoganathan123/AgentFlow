@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from packages.db.session import ASYNC_DATABASE_URL, init_db
+from packages.db.session import ASYNC_DATABASE_URL, async_engine, init_db
 from services.api.config import settings
 from services.api.routers import (
     applications,
@@ -23,7 +23,10 @@ from services.api.routers import (
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     """Auto-initialize SQLite schema in local dev without Docker Postgres."""
-    if settings.environment != "testing" and "sqlite" in ASYNC_DATABASE_URL:
+    if settings.environment != "testing" and (
+        "sqlite" in ASYNC_DATABASE_URL
+        or async_engine.url.get_backend_name() == "sqlite"
+    ):
         await init_db()
     yield
 

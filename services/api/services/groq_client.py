@@ -10,14 +10,14 @@ from services.api.config import settings
 
 logger = logging.getLogger("agentflow.groq")
 
-DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
+DEFAULT_GROQ_MODEL = "qwen/qwen3.8-27b"
 GROQ_API_BASE_URL = "https://api.groq.com/openai/v1"
 
 
 class GroqClient:
     """
     Client for interacting with open-weight models hosted via Groq Cloud's
-    OpenAI-compatible API (`llama-3.3-70b-versatile` by default).
+    OpenAI-compatible API (`qwen/qwen3.8-27b` by default).
 
     Gracefully falls back to deterministic logic if the key is unconfigured,
     rate-limited, or network requests time out/fail. Never logs API keys.
