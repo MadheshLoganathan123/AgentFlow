@@ -27,7 +27,7 @@ class GroqClient:
         self,
         token: Optional[str] = None,
         model: Optional[str] = None,
-        timeout: float = 20.0,
+        timeout: float = 45.0,
     ):
         self._explicit_token = token is not None
         if token is not None:

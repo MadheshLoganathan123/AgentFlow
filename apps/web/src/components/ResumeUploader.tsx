@@ -45,7 +45,7 @@ export const ResumeUploader: React.FC<ResumeUploaderProps> = ({ onProfileExtract
     } else {
       formData.append("raw_text", rawText);
     }
-    formData.append("user_id", "demo_job_seeker");
+    formData.append("user_id", "usr_demo_01");
 
     const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -75,7 +75,7 @@ export const ResumeUploader: React.FC<ResumeUploaderProps> = ({ onProfileExtract
           message: "Resume extracted successfully. Workflow is paused at human confirmation gate.",
           profile: {
             id: `prof_${Math.random().toString(36).substring(2, 10)}`,
-            user_id: "demo_job_seeker",
+            user_id: "usr_demo_01",
             full_name: nameGuess,
             email: "alex.developer@example.com",
             phone: "+1-555-0199",

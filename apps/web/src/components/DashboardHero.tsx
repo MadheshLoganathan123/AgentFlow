@@ -1,7 +1,25 @@
-import React from "react";
-import { CheckCircle2, ShieldCheck, Database, Cpu, Layers } from "lucide-react";
+"use client";
+
+import React, { useEffect, useState } from "react";
+import { CheckCircle2, ShieldCheck, Database, Cpu, Layers, Globe } from "lucide-react";
+import { discoveryApi, DiscoveryProvidersResponse } from "@/lib/api";
 
 export const DashboardHero: React.FC = () => {
+  const [providers, setProviders] = useState<DiscoveryProvidersResponse | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    discoveryApi
+      .providers()
+      .then((res) => {
+        if (active) setProviders(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   return (
     <div className="relative overflow-hidden rounded-2xl bg-gradient-to-b from-app-secondary via-app-card to-app-bg border border-border-default/80 p-6 sm:p-7 shadow-dark-lg">
       {/* Subtle ambient lighting element */}
@@ -16,6 +34,28 @@ export const DashboardHero: React.FC = () => {
             </span>
             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-app-cardSecondary text-content-secondary border border-border-subtle">
               100% Open Source Stack
+            </span>
+            <span
+              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${
+                providers?.groq_configured
+                  ? "bg-accent-emerald/10 text-accent-emerald border-accent-emerald/30"
+                  : "bg-app-cardSecondary text-content-muted border-border-subtle"
+              }`}
+            >
+              <Cpu className="w-3 h-3" />
+              {providers?.groq_configured
+                ? `Groq Connected (${providers.llm_model})`
+                : "Groq LLM Ready"}
+            </span>
+            <span
+              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${
+                providers?.tavily_configured
+                  ? "bg-accent-primary/10 text-accent-primary border-accent-primary/30"
+                  : "bg-app-cardSecondary text-content-muted border-border-subtle"
+              }`}
+            >
+              <Globe className="w-3 h-3" />
+              {providers?.tavily_configured ? "Tavily Live Search" : "Tavily Search Ready"}
             </span>
           </div>
 

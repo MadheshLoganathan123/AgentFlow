@@ -572,7 +572,7 @@ export const JobMatchesView: React.FC<{
 
       const statusRes = await discoveryApi.start({
         workflow_id: wfId,
-        user_id: "usr_dashboard_01",
+        user_id: "usr_demo_01",
         extracted_profile: candidateProfile,
         discovery_query: profileQuery,
         discovery_location: profileLocation,

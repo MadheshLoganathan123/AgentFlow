@@ -1,7 +1,8 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from packages.db.session import ASYNC_DATABASE_URL, async_engine, init_db
 from services.api.config import settings
@@ -52,6 +53,20 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.exception_handler(Exception)
+    async def _unhandled_exception_handler(request: Request, exc: Exception):
+        """Ensure unhandled 500 responses preserve CORS headers for local web clients."""
+        origin = request.headers.get("origin")
+        headers = {}
+        if origin and (origin in settings.cors_origins or "*" in settings.cors_origins):
+            headers["Access-Control-Allow-Origin"] = origin
+            headers["Access-Control-Allow-Credentials"] = "true"
+        return JSONResponse(
+            status_code=500,
+            content={"detail": f"Internal server error: {exc!s}"},
+            headers=headers,
+        )
 
     # Register Routers
     app.include_router(health.router)
