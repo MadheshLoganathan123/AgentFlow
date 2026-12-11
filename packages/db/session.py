@@ -116,11 +116,11 @@ async def get_async_session() -> AsyncGenerator[AsyncSession, None]:
     async with AsyncSessionLocal() as session:
         try:
             yield session
-            trans = session.get_transaction()
-            if trans is not None and trans.is_active:
-                await session.commit()
-            elif session.in_transaction():
-                await session.rollback()
+            if session.in_transaction():
+                if session.sync_session.is_active:
+                    await session.commit()
+                else:
+                    await session.rollback()
         except Exception:
             await session.rollback()
             raise
