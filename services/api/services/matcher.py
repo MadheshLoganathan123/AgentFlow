@@ -204,7 +204,19 @@ class MatchRankingService:
         pref_skills = job.skills_preferred or []
 
         if not req_skills and not pref_skills:
-            return 85.0, [], ["No specific technical skills strictly required"], []
+            # Conservative fallback: check whether title/description aligns with candidate titles/skills
+            job_text = f"{job.title} {job.description_text}".lower()
+            title_tokens = {
+                tok
+                for title in (candidate.target_job_titles or [])
+                for tok in re.findall(r"[a-z]{3,}", title.lower())
+                if tok not in {"senior", "staff", "lead", "principal", "the", "and", "for"}
+            }
+            skill_hits = [s for s in candidate_skills if re.search(rf"\b{re.escape(s)}\b", job_text)]
+            title_hits = [t for t in title_tokens if re.search(rf"\b{re.escape(t)}\b", job.title.lower())]
+            if skill_hits or len(title_hits) >= 2:
+                return 65.0, [], ["Role title aligns with candidate background (no explicit skill tags listed)"], []
+            return 25.0, [], [], ["No overlapping required skills or role focus identified in posting"]
 
         matches: List[RequirementMatch] = []
         strengths: List[str] = []

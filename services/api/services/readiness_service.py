@@ -146,9 +146,17 @@ class ApplicationReadinessService:
 
         # 4. Excluded organization preference check
         if excluded_organizations:
-            normalized_org = (job.organization or "").strip().lower()
-            excluded_set = {org.strip().lower() for org in excluded_organizations if org.strip()}
-            if normalized_org in excluded_set:
+            from services.api.services.normalizer import JobNormalizerService
+
+            raw_org = (job.organization or "").strip().lower()
+            norm_org = JobNormalizerService.normalize_organization(job.organization or "").strip().lower()
+            excluded_raw = {org.strip().lower() for org in excluded_organizations if org.strip()}
+            excluded_norm = {
+                JobNormalizerService.normalize_organization(org).strip().lower()
+                for org in excluded_organizations
+                if org.strip()
+            }
+            if raw_org in excluded_raw or (norm_org and norm_org in excluded_norm):
                 blockers.append(
                     ReadinessBlocker(
                         field_or_rule="user_preference.excluded_organization",
