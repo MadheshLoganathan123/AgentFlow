@@ -195,7 +195,8 @@ class ProfileOnboardingWorkflow:
         state["audit_trail"] = audit_trail
 
         config = {"configurable": {"thread_id": workflow_id}}
-        try:
+        graph_state = self.graph.get_state(config)
+        if graph_state and graph_state.values:
             self.graph.update_state(
                 config,
                 {
@@ -210,8 +211,10 @@ class ProfileOnboardingWorkflow:
             )
             graph_output = self.graph.invoke(None, config=config)
             state.update(graph_output)
-        except Exception:
-            state["current_stage"] = "profile_confirmed"
+        else:
+            # Recovery path after restart where LangGraph MemorySaver is fresh
+            confirmed_out = node_profile_confirmed(state)
+            state.update(confirmed_out)
 
         self.checkpointer.save_checkpoint(workflow_id, state, "profile_confirmed")
         return state

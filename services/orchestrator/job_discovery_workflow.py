@@ -613,7 +613,8 @@ class JobDiscoveryAndMatchingWorkflow:
         state["current_stage"] = "shortlist_confirmed"
 
         config = {"configurable": {"thread_id": workflow_id}}
-        try:
+        graph_state = self.graph.get_state(config)
+        if graph_state and graph_state.values:
             self.graph.update_state(
                 config,
                 {
@@ -628,8 +629,8 @@ class JobDiscoveryAndMatchingWorkflow:
             )
             graph_output = self.graph.invoke(None, config=config)
             state.update(graph_output)
-        except Exception:
-            # Fallback: apply node_shortlist_confirmed directly
+        else:
+            # Recovery path after process restart where MemorySaver is fresh
             confirmation_output = node_shortlist_confirmed(state)
             state.update(confirmation_output)
 

@@ -1,5 +1,7 @@
+import json
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 
@@ -39,6 +41,41 @@ class MemoryCheckpointer(BaseCheckpointer):
 
     def clear(self) -> None:
         self._checkpoints.clear()
+
+
+class JsonFileCheckpointer(BaseCheckpointer):
+    """
+    Disk-backed JSON checkpointer for process-restart workflow recovery
+    without requiring an external broker or database daemon.
+    """
+
+    def __init__(self, checkpoint_dir: str | Path):
+        self.checkpoint_dir = Path(checkpoint_dir)
+        self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
+
+    def _path_for(self, workflow_id: str) -> Path:
+        safe_id = "".join(c if c.isalnum() or c in "-_" else "_" for c in workflow_id)
+        return self.checkpoint_dir / f"{safe_id}.json"
+
+    def save_checkpoint(self, workflow_id: str, state: Dict[str, Any], stage: str) -> None:
+        target = self._path_for(workflow_id)
+        tmp = target.with_suffix(".tmp")
+        safe_state = {k: v for k, v in dict(state).items() if k != "raw_resume_bytes"}
+        envelope = {
+            "workflow_id": workflow_id,
+            "stage": stage,
+            "state": safe_state,
+            "saved_at": datetime.now(timezone.utc).isoformat(),
+        }
+        tmp.write_text(json.dumps(envelope, default=str), encoding="utf-8")
+        tmp.replace(target)
+
+    def load_checkpoint(self, workflow_id: str) -> Optional[Dict[str, Any]]:
+        target = self._path_for(workflow_id)
+        if not target.exists():
+            return None
+        record = json.loads(target.read_text(encoding="utf-8"))
+        return dict(record.get("state") or {})
 
 
 default_checkpointer = MemoryCheckpointer()

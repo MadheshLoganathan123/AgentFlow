@@ -391,7 +391,8 @@ class ApplicationPreparationWorkflow:
         state.update(updates)  # type: ignore[arg-type]
 
         config = {"configurable": {"thread_id": workflow_id}}
-        try:
+        graph_state = self.graph.get_state(config)
+        if graph_state and graph_state.values:
             self.graph.update_state(
                 config,
                 updates,
@@ -399,7 +400,7 @@ class ApplicationPreparationWorkflow:
             )
             graph_output = self.graph.invoke(None, config=config)
             state.update(graph_output)
-        except Exception:
+        else:
             final_out = node_package_approved(state)
             state.update(final_out)
 
