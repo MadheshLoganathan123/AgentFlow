@@ -80,6 +80,14 @@ class GroqClient:
             logger.info("Groq API key inactive; falling back to deterministic extractor.")
             return None
 
+        from services.api.services.security import default_model_budget
+
+        est_tokens = default_model_budget.estimate_tokens(raw_text[:5000])
+        allowed, reason = default_model_budget.can_consume("global", est_tokens)
+        if not allowed:
+            logger.warning("Groq resume extraction skipped due to model budget: %s", reason)
+            return None
+
         prompt = (
             "You are an expert resume parsing system. Parse the following resume text into a valid JSON object.\n"
             "Strict JSON schema:\n"
@@ -130,11 +138,21 @@ class GroqClient:
                 logger.warning("Groq resume extraction returned HTTP %s.", response.status_code)
                 return None
 
-            choices = response.json().get("choices", [])
+            data = response.json()
+            usage = data.get("usage") or {}
+            choices = data.get("choices", [])
             if not choices:
                 return None
 
             raw_content = choices[0].get("message", {}).get("content", "").strip()
+            default_model_budget.record_usage(
+                "global",
+                prompt_tokens=int(usage.get("prompt_tokens") or est_tokens),
+                completion_tokens=int(
+                    usage.get("completion_tokens")
+                    or default_model_budget.estimate_tokens(raw_content)
+                ),
+            )
             if not raw_content:
                 return None
 
@@ -158,6 +176,14 @@ class GroqClient:
         if not self.is_configured:
             return None
 
+        from services.api.services.security import default_model_budget
+
+        est_tokens = default_model_budget.estimate_tokens(f"{system_prompt or ''}\n{prompt}")
+        allowed, reason = default_model_budget.can_consume("global", est_tokens)
+        if not allowed:
+            logger.warning("Groq generate_text skipped due to model budget: %s", reason)
+            return None
+
         messages = []
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
@@ -178,9 +204,20 @@ class GroqClient:
                     json=payload,
                 )
             if res.status_code == 200:
-                choices = res.json().get("choices", [])
+                data = res.json()
+                usage = data.get("usage") or {}
+                choices = data.get("choices", [])
                 if choices:
-                    return choices[0].get("message", {}).get("content", "").strip()
+                    text = choices[0].get("message", {}).get("content", "").strip()
+                    default_model_budget.record_usage(
+                        "global",
+                        prompt_tokens=int(usage.get("prompt_tokens") or est_tokens),
+                        completion_tokens=int(
+                            usage.get("completion_tokens")
+                            or default_model_budget.estimate_tokens(text)
+                        ),
+                    )
+                    return text
             else:
                 logger.warning("Groq generate_text failed with HTTP %s.", res.status_code)
             return None

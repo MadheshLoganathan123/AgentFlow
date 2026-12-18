@@ -14,6 +14,8 @@ from packages.db.models import (
 )
 from packages.db.repositories.audit_repo import AuditEventRepository
 from packages.db.session import get_async_session
+from services.api.config import settings
+from services.api.services.security import default_model_budget, default_rate_limiter
 
 router = APIRouter(
     prefix="/api/v1/audit",
@@ -264,3 +266,31 @@ async def list_user_notifications(
             )
 
     return notifications[:limit]
+
+
+class SecuritySummaryResponse(BaseModel):
+    user_id: str
+    log_redaction_active: bool
+    cross_user_header_guard_active: bool
+    security_headers_active: bool
+    rate_limit_enabled: bool
+    general_rpm_limit: int
+    llm_rpm_limit: int
+    budget: Dict[str, Any]
+
+
+@router.get("/security-summary", response_model=SecuritySummaryResponse)
+async def get_security_summary(
+    user_id: str = Query("global", description="User ID to report model budget and security status"),
+):
+    """Return active security controls, rate limits, and non-secret model token budget usage."""
+    return SecuritySummaryResponse(
+        user_id=user_id,
+        log_redaction_active=True,
+        cross_user_header_guard_active=True,
+        security_headers_active=True,
+        rate_limit_enabled=settings.rate_limit_enabled,
+        general_rpm_limit=default_rate_limiter.general_rpm,
+        llm_rpm_limit=default_rate_limiter.llm_rpm,
+        budget=default_model_budget.get_summary(user_id),
+    )

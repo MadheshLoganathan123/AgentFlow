@@ -19,6 +19,10 @@ from services.api.routers import (
     profile,
     research,
 )
+from services.api.services.security import (
+    default_rate_limiter,
+    install_log_redaction_filter,
+)
 
 
 @asynccontextmanager
@@ -34,6 +38,8 @@ async def _lifespan(_app: FastAPI):
 
 def create_app() -> FastAPI:
     """Application factory for AgentFlow Backend API."""
+    install_log_redaction_filter()
+
     app = FastAPI(
         title=settings.app_name,
         description=(
@@ -45,7 +51,60 @@ def create_app() -> FastAPI:
         lifespan=_lifespan,
     )
 
-    # CORS configuration
+    _llm_route_prefixes = (
+        "/api/v1/profile/upload-resume",
+        "/api/v1/discovery/start",
+        "/api/v1/documents/",
+        "/api/v1/emails/",
+        "/api/v1/packages/",
+        "/api/v1/interviews/",
+        "/api/v1/research/",
+    )
+
+    @app.middleware("http")
+    async def _security_and_rate_limit_middleware(request: Request, call_next):
+        """Enforce cross-user X-User-Id checks, sliding-window rate limits, and security headers."""
+        header_user_id = request.headers.get("X-User-Id")
+        query_user_id = request.query_params.get("user_id")
+        if header_user_id and query_user_id and header_user_id != query_user_id:
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "Forbidden: X-User-Id header does not match requested user_id."},
+            )
+
+        enforce_rate_limit = settings.rate_limit_enabled and (
+            settings.environment != "testing"
+            or request.headers.get("X-Enforce-Rate-Limit") == "true"
+        )
+        rate_remaining = None
+        if enforce_rate_limit and not request.url.path.startswith("/health"):
+            is_llm = any(request.url.path.startswith(prefix) for prefix in _llm_route_prefixes)
+            client_ip = request.client.host if request.client else "unknown"
+            bucket_key = f"{header_user_id or query_user_id or client_ip}:{'llm' if is_llm else 'gen'}"
+            allowed, rate_remaining, retry_after = default_rate_limiter.check_and_record(
+                bucket_key,
+                is_llm_route=is_llm,
+            )
+            if not allowed:
+                return JSONResponse(
+                    status_code=429,
+                    content={"detail": "Rate limit exceeded. Please retry shortly."},
+                    headers={
+                        "Retry-After": str(retry_after),
+                        "X-RateLimit-Remaining": "0",
+                    },
+                )
+
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Cache-Control", "no-store")
+        if rate_remaining is not None:
+            response.headers["X-RateLimit-Remaining"] = str(rate_remaining)
+        return response
+
+    # CORS configuration (outermost middleware so CORS headers wrap 403/429/200 responses)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,

@@ -4,6 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.db.models import AuditEventModel
+from services.api.services.security import sanitize_for_log
 
 
 class AuditEventRepository:
@@ -23,12 +24,15 @@ class AuditEventRepository:
         details: Optional[Dict[str, Any]] = None,
         ip_address: Optional[str] = None
     ) -> AuditEventModel:
+        clean_details, redactions = sanitize_for_log(details or {}, path="details")
+        if redactions and isinstance(clean_details, dict):
+            clean_details["_redactions_count"] = len(redactions)
         event = AuditEventModel(
             user_id=user_id,
             workflow_id=workflow_id,
             event_type=event_type,
             actor=actor,
-            details=details or {},
+            details=clean_details,
             ip_address=ip_address
         )
         self.session.add(event)

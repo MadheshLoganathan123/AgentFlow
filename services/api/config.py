@@ -40,6 +40,13 @@ class Settings(BaseSettings):
     # Tavily web search configuration
     tavily_api_key: Optional[str] = None
 
+    # Week 5 Security, Rate Limiting & Model Budget Guardrails
+    rate_limit_enabled: bool = True
+    rate_limit_rpm: int = 120
+    rate_limit_llm_rpm: int = 30
+    daily_token_budget: int = 500_000
+    daily_llm_request_limit: int = 250
+
 
 settings = Settings()
 
