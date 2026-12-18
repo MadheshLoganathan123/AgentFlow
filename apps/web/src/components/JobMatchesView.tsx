@@ -514,22 +514,49 @@ const ShortlistConfirmBanner: React.FC<{
 
 // ─── Main JobMatchesView ──────────────────────────────────────────────────────
 
+export interface PersistedDiscoveryState {
+  phase: WorkflowPhase;
+  workflowId: string | null;
+  matches: MatchSummaryItem[];
+  shortlisted: Record<string, boolean>;
+  dismissed: Record<string, boolean>;
+}
+
 export const JobMatchesView: React.FC<{
   candidateProfile?: Record<string, unknown>;
   autoDiscoverTrigger?: number;
-}> = ({ candidateProfile, autoDiscoverTrigger = 0 }) => {
-  const [phase, setPhase] = useState<WorkflowPhase>("idle");
-  const [workflowId, setWorkflowId] = useState<string | null>(null);
-  const [matches, setMatches] = useState<MatchSummaryItem[]>([]);
-  const [shortlisted, setShortlisted] = useState<Record<string, boolean>>({});
-  const [dismissed, setDismissed] = useState<Record<string, boolean>>({});
+  persistedState?: PersistedDiscoveryState;
+  onPersistState?: (state: PersistedDiscoveryState) => void;
+  onShortlistConfirmed?: (items: MatchSummaryItem[]) => void;
+}> = ({
+  candidateProfile,
+  autoDiscoverTrigger = 0,
+  persistedState,
+  onPersistState,
+  onShortlistConfirmed,
+}) => {
+  const [phase, setPhase] = useState<WorkflowPhase>(persistedState?.phase ?? "idle");
+  const [workflowId, setWorkflowId] = useState<string | null>(persistedState?.workflowId ?? null);
+  const [matches, setMatches] = useState<MatchSummaryItem[]>(persistedState?.matches ?? []);
+  const [shortlisted, setShortlisted] = useState<Record<string, boolean>>(
+    persistedState?.shortlisted ?? {}
+  );
+  const [dismissed, setDismissed] = useState<Record<string, boolean>>(
+    persistedState?.dismissed ?? {}
+  );
   const [error, setError] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string>("");
   const [providers, setProviders] = useState<DiscoveryProvidersResponse | null>(null);
 
   // Client-side filter state (applied on top of backend matches)
   const [localFilter, setLocalFilter] = useState("");
-  const lastTriggerRef = useRef<number>(0);
+  const lastTriggerRef = useRef<number>(
+    persistedState && persistedState.matches.length > 0 ? autoDiscoverTrigger : 0
+  );
+
+  useEffect(() => {
+    onPersistState?.({ phase, workflowId, matches, shortlisted, dismissed });
+  }, [phase, workflowId, matches, shortlisted, dismissed, onPersistState]);
 
   useEffect(() => {
     let active = true;
@@ -647,12 +674,17 @@ export const JobMatchesView: React.FC<{
       });
       setPhase("confirmed");
       setStatusMsg("Shortlist confirmed and saved to your profile.");
+      const confirmedItems = matches.filter((m) => {
+        const key = m.job_id ?? m.title;
+        return shortlistedIds.includes(key);
+      });
+      onShortlistConfirmed?.(confirmedItems);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       setError(msg);
       setPhase("paused_at_gate");
     }
-  }, [workflowId, shortlisted, dismissed]);
+  }, [workflowId, shortlisted, dismissed, matches, onShortlistConfirmed]);
 
   const handleReset = () => {
     setPhase("idle");

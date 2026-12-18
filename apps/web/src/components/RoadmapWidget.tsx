@@ -41,8 +41,8 @@ const PHASES: PhaseItem[] = [
   },
   {
     number: 6,
-    title: "Web Dashboard & Onboarding UI",
-    scope: "Dark-mode workspace, proof-of-concept demo",
+    title: "Security, Hardening & Portfolio Demo",
+    scope: "Redaction, rate limits, evaluation & export",
     status: "completed",
   },
 ];

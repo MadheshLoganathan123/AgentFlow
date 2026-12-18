@@ -1,8 +1,12 @@
+import hashlib
+import io
+import json
 import logging
-from datetime import datetime
+import zipfile
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -39,6 +43,102 @@ class UpdatePackageRequest(BaseModel):
     tailored_resume: Optional[Dict[str, Any]] = None
     cover_letter: Optional[Dict[str, Any]] = None
     form_answers: Optional[Dict[str, str]] = None
+
+
+class ExportBundleRequest(BaseModel):
+    user_id: str
+    package_id: Optional[str] = None
+    job_id: Optional[str] = None
+    job_title: str = "Application Package"
+    company: str = "Company"
+    tailored_resume: Dict[str, Any] = Field(default_factory=dict)
+    cover_letter: Optional[Dict[str, Any]] = None
+    form_answers: Dict[str, Any] = Field(default_factory=dict)
+    email_drafts: List[Dict[str, Any]] = Field(default_factory=list)
+    unsupported_claim_warnings: List[str] = Field(default_factory=list)
+    is_user_approved: bool = False
+
+
+def _build_package_zip_bytes(
+    *,
+    package_id: str,
+    user_id: str,
+    job_id: str,
+    job_title: str,
+    company: str,
+    tailored_resume: Dict[str, Any],
+    cover_letter: Optional[Dict[str, Any]],
+    form_answers: Dict[str, Any],
+    email_drafts: List[Dict[str, Any]],
+    warnings: List[str],
+    is_user_approved: bool,
+) -> bytes:
+    """Package tailored resume, cover letter, Q&A, email drafts, and SHA-256 manifest into a ZIP."""
+    resume_md = str(
+        tailored_resume.get("full_markdown_text")
+        or tailored_resume.get("summary")
+        or f"# {job_title} — {company}\n\n{json.dumps(tailored_resume, indent=2, default=str)}"
+    )
+    if cover_letter and cover_letter.get("full_text"):
+        cover_text = str(cover_letter["full_text"])
+    elif cover_letter and cover_letter.get("paragraphs"):
+        cover_text = "\n\n".join(
+            str(p.get("text", "")) for p in cover_letter["paragraphs"] if isinstance(p, dict)
+        )
+    else:
+        cover_text = "No cover letter text attached."
+
+    answers_json = json.dumps(
+        {
+            "job_id": job_id,
+            "job_title": job_title,
+            "company": company,
+            "form_answers": form_answers,
+            "unsupported_claim_warnings": warnings,
+        },
+        indent=2,
+        default=str,
+    )
+
+    email_lines = [
+        "AgentFlow Outreach Email Drafts (DRAFT ONLY — NEVER AUTO-SENT)",
+        "=" * 64,
+    ]
+    if email_drafts:
+        for idx, draft in enumerate(email_drafts, start=1):
+            email_lines.append(f"\n[{idx}] Subject: {draft.get('subject', '(No Subject)')}")
+            email_lines.append(f"Tone: {draft.get('tone', 'professional')}")
+            email_lines.append(str(draft.get("body", "")))
+    else:
+        email_lines.append("\nNo outreach drafts generated in this package.")
+    email_text = "\n".join(email_lines) + "\n"
+
+    files_map = {
+        "tailored_resume.md": resume_md.encode("utf-8"),
+        "cover_letter.txt": cover_text.encode("utf-8"),
+        "application_answers.json": answers_json.encode("utf-8"),
+        "outreach_emails.txt": email_text.encode("utf-8"),
+    }
+    manifest = {
+        "package_id": package_id,
+        "user_id": user_id,
+        "job_id": job_id,
+        "job_title": job_title,
+        "company": company,
+        "is_user_approved": is_user_approved,
+        "unsupported_claim_warnings": warnings,
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "file_sha256": {
+            fname: hashlib.sha256(data).hexdigest() for fname, data in files_map.items()
+        },
+    }
+    files_map["package_manifest.json"] = json.dumps(manifest, indent=2).encode("utf-8")
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for fname, data in files_map.items():
+            zf.writestr(fname, data)
+    return buf.getvalue()
 
 
 class ApprovePackageRequest(BaseModel):
@@ -259,6 +359,74 @@ async def get_workflow_state(
             detail=f"Workflow '{workflow_id}' not found.",
         )
     return dict(state)
+
+
+@router.post(
+    "/export-bundle",
+    summary="Export an inline or prepared application package bundle as a ZIP archive",
+)
+async def export_package_bundle(request: ExportBundleRequest) -> Response:
+    """Build and download a ZIP bundle for an unsaved or previewed package."""
+    pkg_id = request.package_id or f"bundle_{request.job_id or 'preview'}"
+    zip_bytes = _build_package_zip_bytes(
+        package_id=pkg_id,
+        user_id=request.user_id,
+        job_id=request.job_id or "inline",
+        job_title=request.job_title,
+        company=request.company,
+        tailored_resume=request.tailored_resume,
+        cover_letter=request.cover_letter,
+        form_answers=request.form_answers,
+        email_drafts=request.email_drafts,
+        warnings=request.unsupported_claim_warnings,
+        is_user_approved=request.is_user_approved,
+    )
+    safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in pkg_id)
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="agentflow_{safe_name}.zip"'},
+    )
+
+
+@router.get(
+    "/{package_id}/export",
+    summary="Export a persisted application package as a ZIP archive",
+)
+async def export_persisted_package(
+    package_id: str,
+    user_id: str = Query(..., description="Owner user ID"),
+    session: AsyncSession = Depends(get_async_session),
+) -> Response:
+    """Download a persisted package ZIP bundle strictly scoped to user_id."""
+    repo = ApplicationPackageRepository(session)
+    pkg = await repo.get_package(user_id=user_id, package_id=package_id)
+    if not pkg:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Package '{package_id}' not found.",
+        )
+
+    resume_dict = dict(pkg.tailored_resume or {})
+    zip_bytes = _build_package_zip_bytes(
+        package_id=pkg.id,
+        user_id=pkg.user_id,
+        job_id=pkg.job_id,
+        job_title=str(resume_dict.get("job_title") or "Tailored Application"),
+        company=str(resume_dict.get("organization") or "Target Company"),
+        tailored_resume=resume_dict,
+        cover_letter=dict(pkg.cover_letter) if pkg.cover_letter else None,
+        form_answers=dict(pkg.form_answers or {}),
+        email_drafts=[],
+        warnings=list(pkg.unsupported_claim_warnings or []),
+        is_user_approved=bool(pkg.is_user_approved),
+    )
+    safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in pkg.id)
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="agentflow_{safe_name}.zip"'},
+    )
 
 
 @router.get(

@@ -18,6 +18,7 @@ import {
   AgentRunRecord,
   ApplicationRecord,
   AuditEventRecord,
+  SecuritySummaryResponse,
   applicationsApi,
   auditApi,
 } from "@/lib/api";
@@ -68,6 +69,7 @@ export const AuditRunsView: React.FC<AuditRunsViewProps> = ({
   const [liveRuns, setLiveRuns] = useState<AgentRunRecord[]>([]);
   const [liveEvents, setLiveEvents] = useState<AuditEventRecord[]>([]);
   const [applications, setApplications] = useState<ApplicationRecord[]>([]);
+  const [securitySummary, setSecuritySummary] = useState<SecuritySummaryResponse | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -76,14 +78,16 @@ export const AuditRunsView: React.FC<AuditRunsViewProps> = ({
     setIsLoading(true);
     setLoadError(null);
     try {
-      const [runsData, eventsData, appsData] = await Promise.all([
+      const [runsData, eventsData, appsData, secData] = await Promise.all([
         auditApi.listRuns(userId),
         auditApi.listEvents(userId),
         applicationsApi.list(userId),
+        auditApi.securitySummary(userId).catch(() => null),
       ]);
       setLiveRuns(runsData);
       setLiveEvents(eventsData);
       setApplications(appsData);
+      setSecuritySummary(secData);
       if (runsData.length > 0) {
         setExpandedId((prev) => prev ?? runsData[0].id);
       }
@@ -163,6 +167,48 @@ export const AuditRunsView: React.FC<AuditRunsViewProps> = ({
           </span>
         </div>
       </div>
+
+      {/* Security, Redaction & Groq Budget Guardrails Card */}
+      {securitySummary && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="p-3.5 rounded-xl bg-app-card border border-border-default space-y-1">
+            <div className="flex items-center space-x-1.5 text-[11px] font-semibold text-accent-emerald">
+              <Shield className="w-3.5 h-3.5" />
+              <span>Log & Audit Redaction</span>
+            </div>
+            <p className="text-xs text-content-primary font-semibold">
+              {securitySummary.log_redaction_active ? "Active (PII / Tokens / Resumes)" : "Disabled"}
+            </p>
+          </div>
+          <div className="p-3.5 rounded-xl bg-app-card border border-border-default space-y-1">
+            <div className="flex items-center space-x-1.5 text-[11px] font-semibold text-accent-primary">
+              <ShieldAlert className="w-3.5 h-3.5" />
+              <span>Cross-User Header Guard</span>
+            </div>
+            <p className="text-xs text-content-primary font-semibold">
+              {securitySummary.cross_user_header_guard_active ? "Enforced (403 Isolation)" : "Inactive"}
+            </p>
+          </div>
+          <div className="p-3.5 rounded-xl bg-app-card border border-border-default space-y-1">
+            <div className="flex items-center space-x-1.5 text-[11px] font-semibold text-accent-secondary">
+              <Clock className="w-3.5 h-3.5" />
+              <span>API & LLM Rate Limits</span>
+            </div>
+            <p className="text-xs text-content-primary font-semibold">
+              {securitySummary.general_rpm_limit} RPM • {securitySummary.llm_rpm_limit} LLM RPM
+            </p>
+          </div>
+          <div className="p-3.5 rounded-xl bg-app-card border border-border-default space-y-1">
+            <div className="flex items-center space-x-1.5 text-[11px] font-semibold text-accent-purple">
+              <Activity className="w-3.5 h-3.5" />
+              <span>Daily Model Budget</span>
+            </div>
+            <p className="text-xs text-content-primary font-semibold">
+              {securitySummary.budget.total_tokens_used.toLocaleString()} / {securitySummary.budget.daily_token_limit.toLocaleString()} tokens
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Sub-navigation */}
       <div className="flex flex-wrap gap-2">

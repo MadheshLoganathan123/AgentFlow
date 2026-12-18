@@ -797,6 +797,36 @@ export const packagesApi = {
       `/api/v1/packages/${packageId}?user_id=${userId}`,
       { method: "DELETE" }
     ),
+
+  exportPersistedZip: async (packageId: string, userId: string): Promise<Blob> => {
+    const res = await fetch(
+      `${BASE}/api/v1/packages/${encodeURIComponent(packageId)}/export?user_id=${encodeURIComponent(userId)}`
+    );
+    if (!res.ok) throw new Error(`Export failed with HTTP ${res.status}`);
+    return res.blob();
+  },
+
+  exportBundleZip: async (body: {
+    user_id: string;
+    package_id?: string;
+    job_id?: string;
+    job_title: string;
+    company: string;
+    tailored_resume: Record<string, any>;
+    cover_letter?: Record<string, any> | null;
+    form_answers?: Record<string, any>;
+    email_drafts?: Array<Record<string, any>>;
+    unsupported_claim_warnings?: string[];
+    is_user_approved?: boolean;
+  }): Promise<Blob> => {
+    const res = await fetch(`${BASE}/api/v1/packages/export-bundle`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(`Bundle export failed with HTTP ${res.status}`);
+    return res.blob();
+  },
 };
 
 // ─── Assisted Application & Readiness API (Week 4 Phase 1+) ─────────────────
@@ -1188,6 +1218,28 @@ export interface NotificationItem {
   created_at?: string | null;
 }
 
+export interface SecuritySummaryResponse {
+  user_id: string;
+  log_redaction_active: boolean;
+  cross_user_header_guard_active: boolean;
+  security_headers_active: boolean;
+  rate_limit_enabled: boolean;
+  general_rpm_limit: number;
+  llm_rpm_limit: number;
+  budget: {
+    user_id: string;
+    date_utc: string;
+    requests_used: number;
+    daily_request_limit: number;
+    prompt_tokens_used: number;
+    completion_tokens_used: number;
+    total_tokens_used: number;
+    daily_token_limit: number;
+    remaining_tokens: number;
+    remaining_requests: number;
+  };
+}
+
 export const auditApi = {
   listRuns: (userId: string, workflowId?: string) => {
     const qs = new URLSearchParams({ user_id: userId });
@@ -1204,5 +1256,10 @@ export const auditApi = {
   listNotifications: (userId: string) =>
     request<NotificationItem[]>(
       `/api/v1/audit/notifications?user_id=${encodeURIComponent(userId)}`
+    ),
+
+  securitySummary: (userId: string) =>
+    request<SecuritySummaryResponse>(
+      `/api/v1/audit/security-summary?user_id=${encodeURIComponent(userId)}`
     ),
 };

@@ -5,11 +5,12 @@ import { Navbar, TabKey } from "@/components/Navbar";
 import { DashboardHero } from "@/components/DashboardHero";
 import { ResumeUploader } from "@/components/ResumeUploader";
 import { ProfileReviewCard } from "@/components/ProfileReviewCard";
-import { JobMatchesView } from "@/components/JobMatchesView";
+import { JobMatchesView, PersistedDiscoveryState } from "@/components/JobMatchesView";
 import { ApplicationPackagesView } from "@/components/ApplicationPackagesView";
 import { InterviewPrepView } from "@/components/InterviewPrepView";
 import { AuditRunsView } from "@/components/AuditRunsView";
 import { NotificationCenter } from "@/components/NotificationCenter";
+import { MatchSummaryItem } from "@/lib/api";
 import { FileSearch, Sparkles } from "lucide-react";
 
 export default function Home() {
@@ -17,6 +18,10 @@ export default function Home() {
   const [extractedData, setExtractedData] = useState<any>(null);
   const [isCompleted, setIsCompleted] = useState(false);
   const [autoDiscoverNonce, setAutoDiscoverNonce] = useState(0);
+  const [persistedDiscovery, setPersistedDiscovery] = useState<
+    PersistedDiscoveryState | undefined
+  >(undefined);
+  const [shortlistedMatches, setShortlistedMatches] = useState<MatchSummaryItem[]>([]);
 
   return (
     <div className="min-h-screen flex flex-col bg-app-bg text-content-primary">
@@ -87,11 +92,24 @@ export default function Home() {
           <JobMatchesView
             candidateProfile={isCompleted ? extractedData?.profile : undefined}
             autoDiscoverTrigger={autoDiscoverNonce}
+            persistedState={persistedDiscovery}
+            onPersistState={setPersistedDiscovery}
+            onShortlistConfirmed={(items) => {
+              setShortlistedMatches(items);
+              if (items.length > 0) {
+                setActiveTab("packages");
+              }
+            }}
           />
         )}
 
         {/* Tab 3: Application Packages & Readiness */}
-        {activeTab === "packages" && <ApplicationPackagesView />}
+        {activeTab === "packages" && (
+          <ApplicationPackagesView
+            candidateProfile={isCompleted ? extractedData?.profile : undefined}
+            shortlistedMatches={shortlistedMatches}
+          />
+        )}
 
         {/* Tab 4: Interview Prep & Mock Coaching */}
         {activeTab === "interview" && <InterviewPrepView />}

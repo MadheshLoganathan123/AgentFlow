@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import {
   AssistedWorkflowStateResponse,
+  MatchSummaryItem,
   applicationsApi,
   packagesApi,
   PreparedPackageResponse,
@@ -153,12 +154,22 @@ const SAMPLE_PACKAGES: ApplicationPackageCard[] = [
 type WorkspaceTab = "resume" | "cover" | "email" | "research" | "interview";
 type ViewMode = "packages" | "status_board";
 
-export const ApplicationPackagesView: React.FC = () => {
+interface ApplicationPackagesViewProps {
+  candidateProfile?: Record<string, any>;
+  shortlistedMatches?: MatchSummaryItem[];
+}
+
+export const ApplicationPackagesView: React.FC<ApplicationPackagesViewProps> = ({
+  candidateProfile,
+  shortlistedMatches = [],
+}) => {
   const [packages, setPackages] = useState<ApplicationPackageCard[]>(SAMPLE_PACKAGES);
   const [viewMode, setViewMode] = useState<ViewMode>("packages");
   const [previewPackage, setPreviewPackage] = useState<ApplicationPackageCard | null>(null);
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("resume");
   const [isPreparing, setIsPreparing] = useState(false);
+  const [preparingShortlistId, setPreparingShortlistId] = useState<string | null>(null);
+  const [exportingPkgId, setExportingPkgId] = useState<string | null>(null);
   const [launchingAppPkgId, setLaunchingAppPkgId] = useState<string | null>(null);
   const [activeWorkflowModal, setActiveWorkflowModal] =
     useState<AssistedWorkflowStateResponse | null>(null);
@@ -166,10 +177,70 @@ export const ApplicationPackagesView: React.FC = () => {
   const [prepareError, setPrepareError] = useState<string | null>(null);
   const [copiedEmail, setCopiedEmail] = useState(false);
 
-  const handleRunLiveWorkflow = async () => {
-    setIsPreparing(true);
+  const prepareForTargetJob = async (targetJob: Record<string, any>, shortlistKey?: string) => {
+    if (shortlistKey) {
+      setPreparingShortlistId(shortlistKey);
+    } else {
+      setIsPreparing(true);
+    }
     setPrepareError(null);
-    const liveCandidate = DEMO_VERIFIED_CANDIDATE;
+    const liveCandidate = candidateProfile
+      ? { user_id: "usr_demo_01", ...candidateProfile }
+      : DEMO_VERIFIED_CANDIDATE;
+
+    try {
+      const prepared = await packagesApi.preparePackage({
+        user_id: "usr_demo_01",
+        save_to_db: true,
+        candidate_profile: liveCandidate,
+        job_listing: targetJob,
+      });
+
+      const coverParagraphs = prepared.cover_letter?.paragraphs || [];
+      const firstPara =
+        coverParagraphs.length > 0
+          ? coverParagraphs.map((p: any) => p.text).join(" ")
+          : "Grounded cover letter generated.";
+
+      let destinationDomain = "external";
+      try {
+        if (targetJob.destination_url || targetJob.source_url) {
+          destinationDomain = new URL(
+            String(targetJob.destination_url || targetJob.source_url)
+          ).hostname;
+        }
+      } catch {
+        destinationDomain = String(targetJob.source_name || "external");
+      }
+
+      const newCard: ApplicationPackageCard = {
+        id: prepared.package_id || prepared.workflow_id,
+        workflowId: prepared.workflow_id,
+        jobTitle: String(targetJob.title || "Tailored Role"),
+        company: String(targetJob.organization || "Target Company"),
+        destinationDomain,
+        readinessScore: prepared.policy_review?.passed ? 100 : 85,
+        blockers: [],
+        warnings: prepared.tailored_resume?.unsupported_claim_warnings || [],
+        tailoredResumeVersion: `Workflow ${prepared.workflow_id} (${prepared.current_stage})`,
+        coverLetterSnippet: firstPara,
+        status: prepared.is_user_approved ? "user_confirmed" : "ready_for_review",
+        prepared,
+        candidateProfile: liveCandidate,
+        jobListing: targetJob,
+      };
+      setPackages((prev) => [newCard, ...prev]);
+      setPreviewPackage(newCard);
+      setWorkspaceTab("resume");
+    } catch (err: any) {
+      setPrepareError(err?.message || "Failed to execute LangGraph preparation workflow.");
+    } finally {
+      setIsPreparing(false);
+      setPreparingShortlistId(null);
+    }
+  };
+
+  const handleRunLiveWorkflow = async () => {
     const liveJob = {
       id: "job_cloudscale_live",
       source_name: "lever",
@@ -187,43 +258,74 @@ export const ApplicationPackagesView: React.FC = () => {
       content_hash: "live_demo_hash_01",
       is_active: true,
     };
+    await prepareForTargetJob(liveJob);
+  };
+
+  const handlePrepareShortlistedMatch = async (match: MatchSummaryItem) => {
+    const key = match.job_id || match.title;
+    const targetJob = {
+      id: match.job_id || `job_${Date.now()}`,
+      source_name: match.source_name || "tavily",
+      source_url: match.source_url || match.destination_url || "https://example.com/jobs",
+      destination_url: match.destination_url || match.source_url || "https://example.com/jobs",
+      title: match.title,
+      organization: match.organization,
+      location: match.location || "Remote",
+      work_mode: match.work_mode || "remote",
+      seniority: match.seniority || "mid",
+      skills_required: [],
+      skills_preferred: [],
+      description_text:
+        match.description_text || `${match.title} at ${match.organization} (${match.location})`,
+      content_hash: `shortlist_${key}`,
+      is_active: true,
+    };
+    await prepareForTargetJob(targetJob, key);
+  };
+
+  const handleExportZip = async (pkg: ApplicationPackageCard) => {
+    setExportingPkgId(pkg.id);
+    setPrepareError(null);
     try {
-      const prepared = await packagesApi.preparePackage({
-        user_id: "usr_demo_01",
-        save_to_db: false,
-        candidate_profile: liveCandidate,
-        job_listing: liveJob,
+      const formAnswers: Record<string, string> = {};
+      for (const ans of pkg.prepared?.question_answers?.answers || []) {
+        if (ans?.question) {
+          formAnswers[String(ans.question)] = String(ans.answer || "");
+        }
+      }
+      const blob = await packagesApi.exportBundleZip({
+        user_id: pkg.prepared?.user_id || "usr_demo_01",
+        package_id: pkg.prepared?.package_id || pkg.id,
+        job_id: pkg.prepared?.job_id || pkg.jobListing?.id || pkg.id,
+        job_title: pkg.jobTitle,
+        company: pkg.company,
+        tailored_resume: pkg.prepared?.tailored_resume || {
+          job_title: pkg.jobTitle,
+          organization: pkg.company,
+          full_markdown_text: `# ${pkg.jobTitle} — ${pkg.company}\n\n${pkg.tailoredResumeVersion}`,
+        },
+        cover_letter: pkg.prepared?.cover_letter || {
+          full_text: pkg.coverLetterSnippet,
+        },
+        form_answers: formAnswers,
+        email_drafts: pkg.prepared?.email_drafts || [],
+        unsupported_claim_warnings: pkg.warnings,
+        is_user_approved: pkg.status === "user_confirmed" || pkg.status === "submitted",
       });
 
-      const coverParagraphs = prepared.cover_letter?.paragraphs || [];
-      const firstPara =
-        coverParagraphs.length > 0
-          ? coverParagraphs.map((p: any) => p.text).join(" ")
-          : "Grounded cover letter generated.";
-
-      const newCard: ApplicationPackageCard = {
-        id: prepared.package_id || prepared.workflow_id,
-        workflowId: prepared.workflow_id,
-        jobTitle: "Senior Backend Engineer (Live LangGraph Run)",
-        company: "CloudScale Data Technologies",
-        destinationDomain: "jobs.lever.co/cloudscale",
-        readinessScore: prepared.policy_review?.passed ? 100 : 85,
-        blockers: [],
-        warnings: prepared.tailored_resume?.unsupported_claim_warnings || [],
-        tailoredResumeVersion: `Workflow ${prepared.workflow_id} (${prepared.current_stage})`,
-        coverLetterSnippet: firstPara,
-        status: prepared.is_user_approved ? "user_confirmed" : "ready_for_review",
-        prepared,
-        candidateProfile: liveCandidate,
-        jobListing: liveJob,
-      };
-      setPackages((prev) => [newCard, ...prev]);
-      setPreviewPackage(newCard);
-      setWorkspaceTab("resume");
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      const slug = `${pkg.company}_${pkg.jobTitle}`.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+      a.download = `agentflow_${slug.slice(0, 40)}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
     } catch (err: any) {
-      setPrepareError(err?.message || "Failed to execute LangGraph preparation workflow.");
+      setPrepareError(err?.message || "Failed to export application package ZIP.");
     } finally {
-      setIsPreparing(false);
+      setExportingPkgId(null);
     }
   };
 
@@ -375,6 +477,50 @@ export const ApplicationPackagesView: React.FC = () => {
         />
       ) : (
         <div className="space-y-4">
+          {shortlistedMatches.length > 0 && (
+            <div className="bg-app-card rounded-xl border border-accent-primary/30 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center space-x-2">
+                  <Sparkles className="w-4 h-4 text-accent-primary" />
+                  <h4 className="text-xs font-bold text-content-primary uppercase tracking-wider">
+                    Confirmed Shortlist ({shortlistedMatches.length} Role
+                    {shortlistedMatches.length > 1 ? "s" : ""})
+                  </h4>
+                </div>
+                <span className="text-[11px] text-content-secondary">
+                  One-click tailored resume, cover letter, Q&amp;A &amp; outreach draft via Groq + LangGraph
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {shortlistedMatches.map((m) => {
+                  const key = m.job_id || m.title;
+                  const isBusy = preparingShortlistId === key;
+                  return (
+                    <div
+                      key={key}
+                      className="p-3 rounded-lg bg-app-cardSecondary border border-border-subtle flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-content-primary truncate">
+                          {m.title}
+                        </p>
+                        <p className="text-[11px] text-content-secondary truncate">
+                          {m.organization} • {Math.round(m.composite_score * 100)}% fit
+                        </p>
+                      </div>
+                      <button
+                        onClick={() => handlePrepareShortlistedMatch(m)}
+                        disabled={isBusy}
+                        className="px-3 py-1.5 rounded-lg bg-accent-primary hover:bg-blue-600 disabled:opacity-50 text-white text-[11px] font-semibold whitespace-nowrap transition"
+                      >
+                        {isBusy ? "Preparing..." : "Prepare Package"}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         {packages.map((pkg) => (
           <div
             key={pkg.id}
@@ -459,9 +605,15 @@ export const ApplicationPackagesView: React.FC = () => {
                   <Eye className="w-3.5 h-3.5" />
                   <span>Open Interactive Workspace</span>
                 </button>
-                <button className="px-3 py-1.5 rounded-lg bg-app-cardSecondary hover:bg-app-panel text-content-secondary hover:text-content-primary text-xs font-medium border border-border-subtle flex items-center space-x-1.5 transition">
+                <button
+                  onClick={() => handleExportZip(pkg)}
+                  disabled={exportingPkgId === pkg.id}
+                  className="px-3 py-1.5 rounded-lg bg-app-cardSecondary hover:bg-app-panel disabled:opacity-50 text-content-secondary hover:text-content-primary text-xs font-medium border border-border-subtle flex items-center space-x-1.5 transition"
+                >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Export Package (.zip)</span>
+                  <span>
+                    {exportingPkgId === pkg.id ? "Exporting..." : "Export Package (.zip)"}
+                  </span>
                 </button>
               </div>
 
