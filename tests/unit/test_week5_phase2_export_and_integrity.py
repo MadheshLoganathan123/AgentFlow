@@ -86,7 +86,11 @@ def test_export_bundle_zip_contains_valid_artifacts_and_sha256_manifest():
     with zipfile.ZipFile(io.BytesIO(res.content), mode="r") as zf:
         names = set(zf.namelist())
         assert names == {
+            "tailored_resume.pdf",
+            "tailored_resume.docx",
             "tailored_resume.md",
+            "cover_letter.pdf",
+            "cover_letter.docx",
             "cover_letter.txt",
             "application_answers.json",
             "outreach_emails.txt",

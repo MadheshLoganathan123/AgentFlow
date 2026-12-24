@@ -21,6 +21,7 @@ import {
   Send,
 } from "lucide-react";
 import {
+  ATSPreviewResponse,
   AssistedWorkflowStateResponse,
   MatchSummaryItem,
   applicationsApi,
@@ -170,6 +171,9 @@ export const ApplicationPackagesView: React.FC<ApplicationPackagesViewProps> = (
   const [isPreparing, setIsPreparing] = useState(false);
   const [preparingShortlistId, setPreparingShortlistId] = useState<string | null>(null);
   const [exportingPkgId, setExportingPkgId] = useState<string | null>(null);
+  const [exportingDocKey, setExportingDocKey] = useState<string | null>(null);
+  const [atsPreview, setAtsPreview] = useState<ATSPreviewResponse | null>(null);
+  const [isCheckingAts, setIsCheckingAts] = useState(false);
   const [launchingAppPkgId, setLaunchingAppPkgId] = useState<string | null>(null);
   const [activeWorkflowModal, setActiveWorkflowModal] =
     useState<AssistedWorkflowStateResponse | null>(null);
@@ -326,6 +330,70 @@ export const ApplicationPackagesView: React.FC<ApplicationPackagesViewProps> = (
       setPrepareError(err?.message || "Failed to export application package ZIP.");
     } finally {
       setExportingPkgId(null);
+    }
+  };
+
+  const handleExportDocument = async (
+    pkg: ApplicationPackageCard,
+    docType: "resume" | "cover_letter",
+    format: "pdf" | "docx"
+  ) => {
+    const busyKey = `${pkg.id}:${docType}:${format}`;
+    setExportingDocKey(busyKey);
+    setPrepareError(null);
+    try {
+      const blob = await packagesApi.exportDocument({
+        user_id: pkg.prepared?.user_id || "usr_demo_01",
+        doc_type: docType,
+        format,
+        job_title: pkg.jobTitle,
+        company: pkg.company,
+        candidate_profile: pkg.candidateProfile || DEMO_VERIFIED_CANDIDATE,
+        tailored_resume: pkg.prepared?.tailored_resume || {
+          job_title: pkg.jobTitle,
+          organization: pkg.company,
+          full_markdown_text: `# ${pkg.jobTitle} — ${pkg.company}\n\n${pkg.tailoredResumeVersion}`,
+        },
+        cover_letter: pkg.prepared?.cover_letter || {
+          full_text: pkg.coverLetterSnippet,
+        },
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      const slug = `${pkg.company}_${docType}`.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+      a.download = `agentflow_${slug.slice(0, 40)}.${format}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err: any) {
+      setPrepareError(err?.message || `Failed to export ${docType} (${format.toUpperCase()}).`);
+    } finally {
+      setExportingDocKey(null);
+    }
+  };
+
+  const handleRunAtsPreview = async (pkg: ApplicationPackageCard) => {
+    setIsCheckingAts(true);
+    setPrepareError(null);
+    try {
+      const res = await packagesApi.atsPreview({
+        user_id: pkg.prepared?.user_id || "usr_demo_01",
+        job_title: pkg.jobTitle,
+        company: pkg.company,
+        candidate_profile: pkg.candidateProfile || DEMO_VERIFIED_CANDIDATE,
+        tailored_resume: pkg.prepared?.tailored_resume || {
+          job_title: pkg.jobTitle,
+          organization: pkg.company,
+          full_markdown_text: `# ${pkg.jobTitle} — ${pkg.company}\n\n${pkg.tailoredResumeVersion}`,
+        },
+      });
+      setAtsPreview(res);
+    } catch (err: any) {
+      setPrepareError(err?.message || "Failed to verify ATS PDF/DOCX extraction.");
+    } finally {
+      setIsCheckingAts(false);
     }
   };
 
@@ -594,16 +662,35 @@ export const ApplicationPackagesView: React.FC<ApplicationPackagesViewProps> = (
 
             {/* Actions & Confirmation Gate */}
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-              <div className="flex items-center space-x-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   onClick={() => {
                     setPreviewPackage(pkg);
+                    setAtsPreview(null);
                     setWorkspaceTab("resume");
                   }}
                   className="px-3 py-1.5 rounded-lg bg-app-cardSecondary hover:bg-app-panel text-content-primary text-xs font-medium border border-border-subtle flex items-center space-x-1.5 transition"
                 >
                   <Eye className="w-3.5 h-3.5" />
                   <span>Open Interactive Workspace</span>
+                </button>
+                <button
+                  onClick={() => handleExportDocument(pkg, "resume", "pdf")}
+                  disabled={exportingDocKey === `${pkg.id}:resume:pdf`}
+                  className="px-2.5 py-1.5 rounded-lg bg-app-cardSecondary hover:bg-app-panel disabled:opacity-50 text-accent-secondary text-xs font-semibold border border-border-subtle flex items-center space-x-1 transition"
+                  title="Download ATS-safe single-column PDF resume"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{exportingDocKey === `${pkg.id}:resume:pdf` ? "PDF..." : "Resume PDF"}</span>
+                </button>
+                <button
+                  onClick={() => handleExportDocument(pkg, "resume", "docx")}
+                  disabled={exportingDocKey === `${pkg.id}:resume:docx`}
+                  className="px-2.5 py-1.5 rounded-lg bg-app-cardSecondary hover:bg-app-panel disabled:opacity-50 text-accent-emerald text-xs font-semibold border border-border-subtle flex items-center space-x-1 transition"
+                  title="Download clean single-column Word (.docx) resume"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{exportingDocKey === `${pkg.id}:resume:docx` ? "DOCX..." : "Resume DOCX"}</span>
                 </button>
                 <button
                   onClick={() => handleExportZip(pkg)}
@@ -716,7 +803,81 @@ export const ApplicationPackagesView: React.FC<ApplicationPackagesViewProps> = (
             {/* Workspace Content */}
             <div className="p-6 overflow-y-auto space-y-4 flex-1">
               {workspaceTab === "resume" && (
-                <div className="space-y-3">
+                <div className="space-y-4">
+                  {/* ATS-Clean PDF / DOCX Export & Round-Trip Parser Check */}
+                  <div className="p-3.5 rounded-lg bg-app-cardSecondary border border-border-default space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="font-semibold text-content-primary text-xs">
+                          ATS-Clean Single-Column Exports (Typst / ReportLab + python-docx)
+                        </p>
+                        <p className="text-[11px] text-content-secondary">
+                          Verify machine-readable PDF/DOCX extraction before uploading to employer portals.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          onClick={() => handleExportDocument(previewPackage, "resume", "pdf")}
+                          className="px-2.5 py-1.5 rounded bg-accent-primary/15 text-accent-secondary border border-accent-primary/30 text-[11px] font-semibold flex items-center space-x-1 hover:bg-accent-primary/25 transition"
+                        >
+                          <Download className="w-3 h-3" />
+                          <span>Resume .pdf</span>
+                        </button>
+                        <button
+                          onClick={() => handleExportDocument(previewPackage, "resume", "docx")}
+                          className="px-2.5 py-1.5 rounded bg-accent-emerald/15 text-accent-emerald border border-accent-emerald/30 text-[11px] font-semibold flex items-center space-x-1 hover:bg-accent-emerald/25 transition"
+                        >
+                          <Download className="w-3 h-3" />
+                          <span>Resume .docx</span>
+                        </button>
+                        <button
+                          onClick={() => handleExportDocument(previewPackage, "cover_letter", "pdf")}
+                          className="px-2.5 py-1.5 rounded bg-app-bg text-content-primary border border-border-subtle text-[11px] font-medium flex items-center space-x-1 hover:border-border-active transition"
+                        >
+                          <Download className="w-3 h-3" />
+                          <span>Cover .pdf</span>
+                        </button>
+                        <button
+                          onClick={() => handleRunAtsPreview(previewPackage)}
+                          disabled={isCheckingAts}
+                          className="px-2.5 py-1.5 rounded bg-accent-purple/15 text-accent-purple border border-accent-purple/30 text-[11px] font-semibold hover:bg-accent-purple/25 disabled:opacity-50 transition"
+                        >
+                          {isCheckingAts ? "Inspecting..." : "Inspect ATS Parser Output"}
+                        </button>
+                      </div>
+                    </div>
+
+                    {atsPreview && (
+                      <div className="p-3 rounded-lg bg-app-bg border border-border-subtle space-y-2 text-[11px]">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <span
+                            className={`px-2 py-0.5 rounded font-semibold ${
+                              atsPreview.ats_safe_single_column
+                                ? "bg-accent-emerald/15 text-accent-emerald"
+                                : "bg-accent-amber/15 text-accent-amber"
+                            }`}
+                          >
+                            {atsPreview.ats_safe_single_column
+                              ? "ATS Parseable (Single-Column)"
+                              : "Check Warnings"}
+                          </span>
+                          <span className="text-content-muted">
+                            Engine: <strong className="text-content-primary">{atsPreview.pdf_engine}</strong>
+                          </span>
+                          <span className="text-content-muted">
+                            PDF: {atsPreview.pdf_word_count} words ({Math.round(atsPreview.pdf_size_bytes / 1024)} KB)
+                          </span>
+                          <span className="text-content-muted">
+                            DOCX: {atsPreview.docx_word_count} words ({Math.round(atsPreview.docx_size_bytes / 1024)} KB)
+                          </span>
+                        </div>
+                        <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap font-mono text-[10px] text-content-secondary bg-app-cardSecondary p-2.5 rounded border border-border-subtle">
+                          {atsPreview.pdf_extracted_preview}
+                        </pre>
+                      </div>
+                    )}
+                  </div>
+
                   <p className="font-semibold text-content-primary">
                     Tailored Resume & Visible Change Analysis
                   </p>

@@ -827,7 +827,53 @@ export const packagesApi = {
     if (!res.ok) throw new Error(`Bundle export failed with HTTP ${res.status}`);
     return res.blob();
   },
+
+  exportDocument: async (body: {
+    user_id: string;
+    doc_type: "resume" | "cover_letter";
+    format: "pdf" | "docx";
+    job_title: string;
+    company: string;
+    candidate_profile?: Record<string, any>;
+    tailored_resume: Record<string, any>;
+    cover_letter?: Record<string, any> | null;
+  }): Promise<Blob> => {
+    const res = await fetch(`${BASE}/api/v1/packages/export-document`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(`Document export failed with HTTP ${res.status}`);
+    return res.blob();
+  },
+
+  atsPreview: (body: {
+    user_id: string;
+    job_title: string;
+    company: string;
+    candidate_profile?: Record<string, any>;
+    tailored_resume: Record<string, any>;
+  }) =>
+    request<ATSPreviewResponse>("/api/v1/packages/ats-preview", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 };
+
+export interface ATSPreviewResponse {
+  ats_safe_single_column: boolean;
+  pdf_engine: string;
+  pdf_parseable: boolean;
+  docx_parseable: boolean;
+  pdf_size_bytes: number;
+  docx_size_bytes: number;
+  pdf_word_count: number;
+  docx_word_count: number;
+  detected_sections: string[];
+  warnings: string[];
+  pdf_extracted_preview: string;
+  docx_extracted_preview: string;
+}
 
 // ─── Assisted Application & Readiness API (Week 4 Phase 1+) ─────────────────
 

@@ -5,6 +5,7 @@ from services.api.services.application_adapters import (
     ExternalHandoffAdapter,
     default_application_adapter_registry,
 )
+from services.api.services.ats_exporter import ATSResumeExporter
 from services.api.services.cover_letter_service import CoverLetterAndQuestionService
 from services.api.services.email_writer import EmailWriterService
 from services.api.services.extractor import ResumeExtractorService
@@ -43,6 +44,7 @@ __all__ = [
     "WebResearchTool",
     "InterviewCoachService",
     "ApplicationReadinessService",
+    "ATSResumeExporter",
     "BaseApplicationAdapter",
     "DemoApplicationAdapter",
     "ExternalHandoffAdapter",

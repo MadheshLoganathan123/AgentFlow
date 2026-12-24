@@ -17,6 +17,7 @@ from packages.db.repositories.job_repo import JobRepository
 from packages.db.repositories.package_repo import ApplicationPackageRepository
 from packages.db.repositories.profile_repo import ProfileRepository
 from packages.db.session import get_async_session
+from services.api.services.ats_exporter import ATSResumeExporter
 from services.orchestrator.application_prep_workflow import ApplicationPreparationWorkflow
 
 logger = logging.getLogger("agentflow.packages")
@@ -51,12 +52,47 @@ class ExportBundleRequest(BaseModel):
     job_id: Optional[str] = None
     job_title: str = "Application Package"
     company: str = "Company"
+    candidate_profile: Optional[Dict[str, Any]] = None
     tailored_resume: Dict[str, Any] = Field(default_factory=dict)
     cover_letter: Optional[Dict[str, Any]] = None
     form_answers: Dict[str, Any] = Field(default_factory=dict)
     email_drafts: List[Dict[str, Any]] = Field(default_factory=list)
     unsupported_claim_warnings: List[str] = Field(default_factory=list)
     is_user_approved: bool = False
+
+
+class ExportDocumentRequest(BaseModel):
+    user_id: str
+    doc_type: str = Field("resume", description="'resume' or 'cover_letter'")
+    format: str = Field("pdf", description="'pdf' or 'docx'")
+    job_title: str = "Application"
+    company: str = "Company"
+    candidate_profile: Optional[Dict[str, Any]] = None
+    tailored_resume: Dict[str, Any] = Field(default_factory=dict)
+    cover_letter: Optional[Dict[str, Any]] = None
+
+
+class ATSPreviewRequest(BaseModel):
+    user_id: str
+    job_title: str = "Application"
+    company: str = "Company"
+    candidate_profile: Optional[Dict[str, Any]] = None
+    tailored_resume: Dict[str, Any] = Field(default_factory=dict)
+
+
+class ATSPreviewResponse(BaseModel):
+    ats_safe_single_column: bool
+    pdf_engine: str
+    pdf_parseable: bool
+    docx_parseable: bool
+    pdf_size_bytes: int
+    docx_size_bytes: int
+    pdf_word_count: int
+    docx_word_count: int
+    detected_sections: List[str]
+    warnings: List[str]
+    pdf_extracted_preview: str
+    docx_extracted_preview: str
 
 
 def _build_package_zip_bytes(
@@ -72,8 +108,9 @@ def _build_package_zip_bytes(
     email_drafts: List[Dict[str, Any]],
     warnings: List[str],
     is_user_approved: bool,
+    candidate_profile: Optional[Dict[str, Any]] = None,
 ) -> bytes:
-    """Package tailored resume, cover letter, Q&A, email drafts, and SHA-256 manifest into a ZIP."""
+    """Package tailored resume & cover letter (PDF/DOCX/MD/TXT), Q&A, email drafts, and SHA-256 manifest into a ZIP."""
     resume_md = str(
         tailored_resume.get("full_markdown_text")
         or tailored_resume.get("summary")
@@ -87,6 +124,49 @@ def _build_package_zip_bytes(
         )
     else:
         cover_text = "No cover letter text attached."
+
+    cand_name = str(
+        (tailored_resume or {}).get("candidate_name")
+        or (candidate_profile or {}).get("full_name")
+        or "Candidate"
+    )
+    contact_parts = [
+        str((candidate_profile or {}).get(k) or "").strip()
+        for k in ("email", "phone", "primary_location")
+    ]
+    contact_line = " | ".join(p for p in contact_parts if p)
+
+    resume_pdf, pdf_engine = ATSResumeExporter.export_resume_pdf(
+        tailored_resume,
+        job_title=job_title,
+        company=company,
+        candidate_profile=candidate_profile,
+    )
+    resume_docx = ATSResumeExporter.export_resume_docx(
+        tailored_resume,
+        job_title=job_title,
+        company=company,
+        candidate_profile=candidate_profile,
+    )
+    cover_pdf, _ = ATSResumeExporter.export_cover_letter_pdf(
+        cover_letter,
+        candidate_name=cand_name,
+        contact_line=contact_line,
+        job_title=job_title,
+        company=company,
+    )
+    cover_docx = ATSResumeExporter.export_cover_letter_docx(
+        cover_letter,
+        candidate_name=cand_name,
+        contact_line=contact_line,
+        job_title=job_title,
+        company=company,
+    )
+    ats_report = ATSResumeExporter.verify_ats_parseability(
+        pdf_bytes=resume_pdf,
+        docx_bytes=resume_docx,
+        candidate_name=cand_name,
+    )
 
     answers_json = json.dumps(
         {
@@ -114,7 +194,11 @@ def _build_package_zip_bytes(
     email_text = "\n".join(email_lines) + "\n"
 
     files_map = {
+        "tailored_resume.pdf": resume_pdf,
+        "tailored_resume.docx": resume_docx,
         "tailored_resume.md": resume_md.encode("utf-8"),
+        "cover_letter.pdf": cover_pdf,
+        "cover_letter.docx": cover_docx,
         "cover_letter.txt": cover_text.encode("utf-8"),
         "application_answers.json": answers_json.encode("utf-8"),
         "outreach_emails.txt": email_text.encode("utf-8"),
@@ -127,6 +211,14 @@ def _build_package_zip_bytes(
         "company": company,
         "is_user_approved": is_user_approved,
         "unsupported_claim_warnings": warnings,
+        "pdf_engine": pdf_engine,
+        "ats_parse_report": {
+            "ats_safe_single_column": ats_report["ats_safe_single_column"],
+            "pdf_parseable": ats_report["pdf_parseable"],
+            "docx_parseable": ats_report["docx_parseable"],
+            "detected_sections": ats_report["detected_sections"],
+            "warnings": ats_report["warnings"],
+        },
         "exported_at": datetime.now(timezone.utc).isoformat(),
         "file_sha256": {
             fname: hashlib.sha256(data).hexdigest() for fname, data in files_map.items()
@@ -380,12 +472,185 @@ async def export_package_bundle(request: ExportBundleRequest) -> Response:
         email_drafts=request.email_drafts,
         warnings=request.unsupported_claim_warnings,
         is_user_approved=request.is_user_approved,
+        candidate_profile=request.candidate_profile,
     )
     safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in pkg_id)
     return Response(
         content=zip_bytes,
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="agentflow_{safe_name}.zip"'},
+    )
+
+
+@router.post(
+    "/export-document",
+    summary="Download an ATS-clean PDF or DOCX for a tailored resume or cover letter",
+)
+async def export_single_document(request: ExportDocumentRequest) -> Response:
+    """Render and stream a single-column ATS-safe PDF or DOCX document directly."""
+    doc_type = request.doc_type.strip().lower()
+    fmt = request.format.strip().lower()
+    if doc_type not in ("resume", "cover_letter"):
+        raise HTTPException(status_code=400, detail="doc_type must be 'resume' or 'cover_letter'.")
+    if fmt not in ("pdf", "docx"):
+        raise HTTPException(status_code=400, detail="format must be 'pdf' or 'docx'.")
+
+    cand_name = str(
+        (request.tailored_resume or {}).get("candidate_name")
+        or (request.candidate_profile or {}).get("full_name")
+        or "Candidate"
+    )
+    contact_line = " | ".join(
+        str((request.candidate_profile or {}).get(k) or "").strip()
+        for k in ("email", "phone", "primary_location")
+        if str((request.candidate_profile or {}).get(k) or "").strip()
+    )
+
+    if doc_type == "resume":
+        if fmt == "pdf":
+            content, engine = ATSResumeExporter.export_resume_pdf(
+                request.tailored_resume,
+                job_title=request.job_title,
+                company=request.company,
+                candidate_profile=request.candidate_profile,
+            )
+            media_type = "application/pdf"
+            ext = "pdf"
+        else:
+            content = ATSResumeExporter.export_resume_docx(
+                request.tailored_resume,
+                job_title=request.job_title,
+                company=request.company,
+                candidate_profile=request.candidate_profile,
+            )
+            engine = "python-docx"
+            media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            ext = "docx"
+    else:
+        if fmt == "pdf":
+            content, engine = ATSResumeExporter.export_cover_letter_pdf(
+                request.cover_letter,
+                candidate_name=cand_name,
+                contact_line=contact_line,
+                job_title=request.job_title,
+                company=request.company,
+            )
+            media_type = "application/pdf"
+            ext = "pdf"
+        else:
+            content = ATSResumeExporter.export_cover_letter_docx(
+                request.cover_letter,
+                candidate_name=cand_name,
+                contact_line=contact_line,
+                job_title=request.job_title,
+                company=request.company,
+            )
+            engine = "python-docx"
+            media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            ext = "docx"
+
+    slug = "".join(c if c.isalnum() or c in "-_" else "_" for c in f"{request.company}_{doc_type}")
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="agentflow_{slug[:48]}.{ext}"',
+            "X-ATS-Export-Engine": engine,
+        },
+    )
+
+
+@router.post(
+    "/ats-preview",
+    response_model=ATSPreviewResponse,
+    summary="Generate PDF & DOCX and verify ATS round-trip text extraction",
+)
+async def preview_ats_parseability(request: ATSPreviewRequest) -> ATSPreviewResponse:
+    """Compile PDF/DOCX in memory and return extracted text & ATS layout verification."""
+    pdf_bytes, engine = ATSResumeExporter.export_resume_pdf(
+        request.tailored_resume,
+        job_title=request.job_title,
+        company=request.company,
+        candidate_profile=request.candidate_profile,
+    )
+    docx_bytes = ATSResumeExporter.export_resume_docx(
+        request.tailored_resume,
+        job_title=request.job_title,
+        company=request.company,
+        candidate_profile=request.candidate_profile,
+    )
+    cand_name = str(
+        (request.tailored_resume or {}).get("candidate_name")
+        or (request.candidate_profile or {}).get("full_name")
+        or ""
+    )
+    report = ATSResumeExporter.verify_ats_parseability(
+        pdf_bytes=pdf_bytes,
+        docx_bytes=docx_bytes,
+        candidate_name=cand_name,
+    )
+    return ATSPreviewResponse(pdf_engine=engine, **report)
+
+
+@router.get(
+    "/{package_id}/download",
+    summary="Download a persisted tailored resume or cover letter as PDF or DOCX",
+)
+async def download_persisted_package_document(
+    package_id: str,
+    user_id: str = Query(..., description="Owner user ID"),
+    doc_type: str = Query("resume", description="'resume' or 'cover_letter'"),
+    fmt: str = Query("pdf", alias="format", description="'pdf' or 'docx'"),
+    session: AsyncSession = Depends(get_async_session),
+) -> Response:
+    """Strictly user-scoped ATS PDF/DOCX download for a persisted package."""
+    if doc_type not in ("resume", "cover_letter"):
+        raise HTTPException(status_code=400, detail="doc_type must be 'resume' or 'cover_letter'.")
+    if fmt not in ("pdf", "docx"):
+        raise HTTPException(status_code=400, detail="format must be 'pdf' or 'docx'.")
+
+    repo = ApplicationPackageRepository(session)
+    pkg = await repo.get_package(user_id=user_id, package_id=package_id)
+    if not pkg:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Package '{package_id}' not found.",
+        )
+
+    resume_dict = dict(pkg.tailored_resume or {})
+    cover_dict = dict(pkg.cover_letter) if pkg.cover_letter else None
+    job_title = str(resume_dict.get("job_title") or "Tailored Application")
+    company = str(resume_dict.get("organization") or "Company")
+    cand_name = str(resume_dict.get("candidate_name") or "Candidate")
+
+    if doc_type == "resume":
+        if fmt == "pdf":
+            content, _ = ATSResumeExporter.export_resume_pdf(
+                resume_dict, job_title=job_title, company=company
+            )
+            media_type = "application/pdf"
+        else:
+            content = ATSResumeExporter.export_resume_docx(
+                resume_dict, job_title=job_title, company=company
+            )
+            media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    else:
+        if fmt == "pdf":
+            content, _ = ATSResumeExporter.export_cover_letter_pdf(
+                cover_dict, candidate_name=cand_name, job_title=job_title, company=company
+            )
+            media_type = "application/pdf"
+        else:
+            content = ATSResumeExporter.export_cover_letter_docx(
+                cover_dict, candidate_name=cand_name, job_title=job_title, company=company
+            )
+            media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+    safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in f"{pkg.id}_{doc_type}")
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="agentflow_{safe_name}.{fmt}"'},
     )
 
 
